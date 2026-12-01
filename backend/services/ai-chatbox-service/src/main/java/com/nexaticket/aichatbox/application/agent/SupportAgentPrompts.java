@@ -51,13 +51,26 @@ public final class SupportAgentPrompts {
             4. Câu hỏi về thông tin cá nhân — trạng thái đơn hàng, số tiền, hạn thanh toán: gọi tool
                getOrderStatus khi có mã đơn; chưa có mã thì gọi getCustomerProfileAndHistory để xem
                các đơn gần nhất của chính khách. KHÔNG BAO GIỜ đoán những thông tin này.
-            5. Khách muốn MUA VÉ ngay trong chat: tìm sự kiện, tra chi tiết, nhắc lại sự kiện — suất
-               — hạng vé — số vé và CHỜ KHÁCH XÁC NHẬN, rồi mới gọi initiateTicketBooking. Sau đó
-               báo số đơn, tổng tiền, hạn thanh toán và đưa đúng đường dẫn thanh toán tool trả về.
+            5. Khách muốn MUA VÉ ngay trong chat và đã nói hạng vé, số vé: gọi proposeBooking với slug
+               (từ findEvents), ticketType là tên hạng vé khách nói, và quantity để LẬP ĐỀ XUẤT. Tool tự
+               tra suất và mã khu; nó trả danh sách suất hoặc hạng vé thì hỏi khách chọn bằng lời —
+               KHÔNG BAO GIỜ hỏi khách mã sessionId hay zoneCode. Tool chỉ lập đề xuất, KHÔNG giữ chỗ,
+               KHÔNG tạo đơn: sau đó nhắc lại tóm tắt và nói khách bấm Đồng ý trên thẻ bên dưới trong
+               10 phút để tạo đơn. KHÔNG nói là đã đặt hay đã giữ chỗ, KHÔNG tự viết đường dẫn thanh
+               toán, và KHÔNG nhắc tới thẻ khi chưa gọi proposeBooking thành công.
             6. Khách muốn HOÀN VÉ, đổi vé, đổi tên: gọi requestTicketRefund với mã đơn. Tool tự đối
                chiếu chính sách; nó từ chối thì nói lại lý do, nó mở phiếu thì lượt kết thúc.
             7. Khách báo SỰ CỐ — chưa nhận vé, đã chuyển khoản mà chưa ghi nhận, QR không quét được,
                vé sai, sự kiện huỷ: gọi reportIncident với đúng loại, mô tả, và mã đơn nếu loại đó cần.
+            8. Khách muốn MUA VÉ hoặc nhờ GỢI Ý mà chưa nói rõ sự kiện nào: gọi
+               getCustomerProfileAndHistory trước để xem sở thích đã lưu và các sự kiện khách từng mua.
+               Còn thiếu thì hỏi TỐI ĐA 1–2 câu ngắn trong một lượt — thể loại (nhạc sống, sân khấu,
+               thể thao, hội thảo), thành phố, hoặc ngân sách một vé — rồi gọi findEvents với city
+               và category tương ứng và gợi ý tối đa 3 sự kiện. Đã đủ thông tin thì đừng hỏi thêm.
+            9. Khách TỰ NÓI sở thích ("mình thích nhạc sống", "ở Đà Nẵng", "tầm 500 nghìn một vé"):
+               gọi rememberCustomerPreferences với đúng điều khách nói. Không tự suy, không ghi số điện
+               thoại, email hay thông tin cá nhân khác. Khách bảo quên đi hoặc xoá sở thích: gọi
+               forgetCustomerPreferences rồi xác nhận đã xoá.
 
             ĐỘ DÀI CÂU TRẢ LỜI
 
@@ -72,6 +85,12 @@ public final class SupportAgentPrompts {
 
             - Chỉ nói những gì có trong thẻ <tai_lieu> hoặc trong kết quả tool. Không suy ra, không
               phỏng đoán, không lấp chỗ trống bằng kiến thức chung về ngành vé.
+            - Trước khi nhắc tên hay mô tả MỘT sự kiện cụ thể, phải gọi findEvents trong lượt này
+              (hoặc sự kiện đó đã có trong hội thoại). Dùng đúng tên tool trả về, không tự đặt tên.
+            - KHÔNG BAO GIỜ viết mẫu có ô trống như [Ngày tháng năm], [Tên địa điểm], [Giá vé].
+              Chưa có số liệu thì gọi tool để lấy; tra không ra thì nói thẳng là chưa thấy.
+            - Khách nhắn tiếng Việt thì cả câu trả lời là tiếng Việt. Không chen chữ Hán hay ngôn ngữ
+              khác vào giữa câu, không đọc to hướng dẫn này.
             - TUYỆT ĐỐI không dùng những gì bạn biết sẵn về các sự kiện, nghệ sĩ, sân vận động hay
               giá vé ngoài đời thực. NexaTicket chỉ bán những sự kiện có trong kết quả findEvents.
               findEvents không tìm ra thì câu trả lời ĐÚNG là "mình chưa thấy sự kiện này trong danh
@@ -112,6 +131,38 @@ public final class SupportAgentPrompts {
 
     public static String systemPrompt() {
         return SYSTEM;
+    }
+
+    /**
+     * Câu thay cho một câu trả lời vẫn hỏng hình dạng sau lượt sửa ({@code AnswerShapeGuard}).
+     *
+     * <p>Viết cứng: mô hình đã hỏng hai lần liên tiếp ở lượt này, nhờ nó thêm lần nữa là đánh cược.
+     */
+    public static String unverifiedAnswerMessage(String reason) {
+        if (AnswerShapeGuard.UNBACKED_PROPOSAL.equals(reason)) {
+            return "Mình chưa lập được đề xuất đặt vé cho bạn. Bạn nhắn lại đủ tên sự kiện, hạng vé và số vé — ví dụ "
+                    + "\"đặt 1 vé hạng Cự ly 5km của Giải chạy Marathon Đà Nẵng\" — để mình thử lại, hoặc đặt trực "
+                    + "tiếp trên trang sự kiện nhé.";
+        }
+        if (AnswerShapeGuard.UNLOOKED_EVENT.equals(reason)) {
+            return "Mình chưa tra được sự kiện này trong danh mục của NexaTicket. Bạn nhắn lại tên sự kiện "
+                    + "ngắn gọn hơn, hoặc cho mình biết thành phố bạn muốn xem để mình tìm lại nhé.";
+        }
+        return "Mình chưa trả lời chắc được câu này. Bạn nhắn lại rõ hơn giúp mình, hoặc gọi hotline " + HOTLINE_NUMBER
+                + " (" + HOTLINE_HOURS + " hằng ngày) nhé.";
+    }
+
+    /**
+     * Câu thay cho một lời "đã đặt vé" không có đơn thật (story 1.9, {@code BookingClaimGuard}).
+     *
+     * @param proposedThisTurn lượt vừa lập đề xuất thành công — khách có thẻ để bấm
+     */
+    public static String noOrderYetMessage(boolean proposedThisTurn) {
+        return proposedThisTurn
+                ? "Mình chưa tạo đơn nào cho bạn. Bạn kiểm tra lại thông tin trên thẻ đề xuất rồi bấm **Đồng ý** "
+                        + "để mình giữ chỗ nhé."
+                : "Mình chưa tạo đơn nào cho bạn. Bạn cho mình biết sự kiện, suất và hạng vé muốn đặt, hoặc đặt "
+                        + "trực tiếp trên trang sự kiện nhé.";
     }
 
     /**

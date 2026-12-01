@@ -179,9 +179,10 @@ public class OfflineCheckin {
             throw new ApiException(
                     TicketingErrorCode.SYNC_BATCH_TOO_LARGE, "Tối đa " + MAX_BATCH + " lượt quét một lần gửi");
         }
-        // Kiểm quyền chung một lần (đã đăng nhập, được soát suất này). Ràng buộc CA kiểm theo từng
-        // lượt, tại thời điểm quét của lượt đó.
-        access.requireScanner(TenantId.of(organizationId), eventSessionId);
+        // Kiểm quyền chung một lần (đã đăng nhập, đã được gán suất này). HẠN phân công và ràng buộc CA
+        // kiểm theo từng lượt, tại thời điểm quét của lượt đó: xét hạn ở đây sẽ chặn cả lô khi máy chỉ
+        // có mạng lại sau lúc phân công hết hạn.
+        access.requireScannerForSync(TenantId.of(organizationId), eventSessionId);
 
         List<OfflineScan> ordered = new ArrayList<>(scans);
         Instant now = clock.instant();

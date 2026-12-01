@@ -12,9 +12,10 @@ import com.nexaticket.aichatbox.application.agent.CustomerSupportAgentUseCase;
 import com.nexaticket.aichatbox.application.agent.SupportAgentPrompts;
 import com.nexaticket.aichatbox.application.agent.SupportAgentTools;
 import com.nexaticket.aichatbox.application.agent.ToolDispatcher;
-import com.nexaticket.aichatbox.application.booking.TicketBookingUseCase;
+import com.nexaticket.aichatbox.application.booking.BookingProposalUseCase;
 import com.nexaticket.aichatbox.application.handoff.HandoffUseCase;
 import com.nexaticket.aichatbox.application.handoff.SupportCaseUseCase;
+import com.nexaticket.aichatbox.application.preference.CustomerPreferenceUseCase;
 import com.nexaticket.aichatbox.domain.model.ChatMessage;
 import com.nexaticket.aichatbox.domain.model.ChatRole;
 import com.nexaticket.aichatbox.domain.model.EventBrief;
@@ -31,7 +32,9 @@ import com.nexaticket.aichatbox.domain.port.LlmProviderPort;
 import com.nexaticket.aichatbox.domain.port.LlmUnavailableException;
 import com.nexaticket.aichatbox.support.FakeAiProviders;
 import com.nexaticket.aichatbox.support.FakeCommerce;
+import com.nexaticket.aichatbox.support.InMemoryBookingProposalRepository;
 import com.nexaticket.aichatbox.support.InMemoryChatHistory;
+import com.nexaticket.aichatbox.support.InMemoryCustomerPreferences;
 import com.nexaticket.aichatbox.support.InMemoryHandoffRepository;
 import com.nexaticket.platform.web.error.ApiException;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
@@ -153,9 +156,18 @@ class CustomerSupportAgentFlowsTest {
         HandoffUseCase handoffs =
                 new HandoffUseCase(handoffRepository, history, id -> Optional.empty(), clock, metrics);
         SupportCaseUseCase cases = new SupportCaseUseCase(ordering, knowledge, credentials, handoffs, clock, json);
-        TicketBookingUseCase booking = new TicketBookingUseCase(catalog, inventory, ordering, credentials);
+        BookingProposalUseCase booking =
+                new BookingProposalUseCase(catalog, new InMemoryBookingProposalRepository(), clock);
         ToolDispatcher tools = new ToolDispatcher(
-                ordering, catalog, knowledge, credentials, new FakeCommerce.Profiles(), booking, json, metrics);
+                ordering,
+                catalog,
+                knowledge,
+                credentials,
+                new FakeCommerce.Profiles(),
+                booking,
+                new CustomerPreferenceUseCase(new InMemoryCustomerPreferences(), java.time.Clock.systemUTC()),
+                json,
+                metrics);
         return new CustomerSupportAgentUseCase(
                 history,
                 embeddings,
@@ -524,6 +536,18 @@ class CustomerSupportAgentFlowsTest {
             assertThat(transcript().get(0).content()).isEqualTo("hoàn vé thế nào");
             assertThat(knowledge.lastScope).isNull();
             assertThat(knowledge.lastTopK).isEqualTo(5);
+        }
+
+        @Test
+        @DisplayName("không có đoạn nào thì message chỉ là câu hỏi trong <cau_hoi>, không có thẻ tài liệu rỗng")
+        void khong_co_ngu_canh() {
+            llm.answer("ok");
+
+            agent.executeAgentProcess(sessionId, userId, "xin chào");
+
+            // 6.11: câu hỏi LUÔN bọc <cau_hoi>, kể cả khi không có tài liệu.
+            assertThat(((Exchange.UserSaid) llm.requests.get(0).transcript().get(0)).text())
+                    .isEqualTo("<cau_hoi>\nxin chào\n</cau_hoi>");
         }
 
         @Test

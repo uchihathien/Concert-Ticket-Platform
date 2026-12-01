@@ -94,7 +94,17 @@ class OfflineCheckinIT extends TicketingTestBase {
         when(identity.contactsOf(any()))
                 .thenReturn(Optional.of(List.of(
                         new IdentityPort.Contact(buyer, "nguyenvana@gmail.com", "Nguyễn Văn A", "0901 234 567"))));
-        assignments.replace(organizationId, staff, List.of(eventId), owner);
+        when(catalog.eventSchedules(any()))
+                .thenReturn(java.util.Map.of(
+                        eventId,
+                        new CatalogPort.EventSchedule(
+                                eventId,
+                                organizationId,
+                                "Đêm nhạc",
+                                "Nhà hát",
+                                List.of(new com.nexaticket.ticketing.domain.model.AssignmentWindow.Session(
+                                        sessionId, showtime, null)))));
+        assignments.assign(organizationId, staff, List.of(new CheckinAssignments.Target(eventId, null)), owner);
     }
 
     @AfterEach

@@ -8,20 +8,24 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nexaticket.aichatbox.application.agent.AgentMetrics;
 import com.nexaticket.aichatbox.application.agent.SupportAgentTools;
 import com.nexaticket.aichatbox.application.agent.ToolDispatcher;
-import com.nexaticket.aichatbox.application.booking.TicketBookingUseCase;
+import com.nexaticket.aichatbox.application.agent.TurnContext;
+import com.nexaticket.aichatbox.application.booking.BookingProposalUseCase;
+import com.nexaticket.aichatbox.application.preference.CustomerPreferenceUseCase;
 import com.nexaticket.aichatbox.domain.model.CustomerProfile;
 import com.nexaticket.aichatbox.domain.model.EventBrief;
 import com.nexaticket.aichatbox.domain.model.EventDetail;
 import com.nexaticket.aichatbox.domain.model.EventRef;
 import com.nexaticket.aichatbox.domain.model.OrderSummary;
-import com.nexaticket.aichatbox.domain.model.PlacedOrder;
 import com.nexaticket.aichatbox.domain.model.RefundPolicy;
+import com.nexaticket.aichatbox.domain.model.SessionEvent;
 import com.nexaticket.aichatbox.domain.model.ToolInvocation;
 import com.nexaticket.aichatbox.domain.model.ZoneAdmission;
 import com.nexaticket.aichatbox.domain.port.CatalogClientPort;
 import com.nexaticket.aichatbox.domain.port.OrderingClientPort;
 import com.nexaticket.aichatbox.domain.port.RemoteCallException;
 import com.nexaticket.aichatbox.support.FakeCommerce;
+import com.nexaticket.aichatbox.support.InMemoryBookingProposalRepository;
+import com.nexaticket.aichatbox.support.InMemoryCustomerPreferences;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -41,6 +45,7 @@ import org.junit.jupiter.api.Test;
 class ToolDispatcherResultsTest {
 
     private static final ObjectMapper JSON = new ObjectMapper();
+    private static final TurnContext TURN = new TurnContext(UUID.randomUUID(), UUID.randomUUID());
 
     /** Danh mục giả tuỳ biến được kết quả tìm kiếm và lỗi. */
     private static final class ScriptedCatalog implements CatalogClientPort {
@@ -73,6 +78,11 @@ class ToolDispatcherResultsTest {
             }
             return details.findZoneAdmission(slug, zoneCode);
         }
+
+        @Override
+        public Optional<SessionEvent> findSessionEvent(UUID eventSessionId) {
+            return details.findSessionEvent(eventSessionId);
+        }
     }
 
     private final ScriptedCatalog catalog = new ScriptedCatalog();
@@ -82,6 +92,9 @@ class ToolDispatcherResultsTest {
     private final FakeCommerce.Profiles profiles = new FakeCommerce.Profiles();
     private final FakeCommerce.Credentials credentials = new FakeCommerce.Credentials();
     private final UUID sessionId = UUID.randomUUID();
+    private final InMemoryCustomerPreferences preferenceRows = new InMemoryCustomerPreferences();
+    private final CustomerPreferenceUseCase preferenceUseCase =
+            new CustomerPreferenceUseCase(preferenceRows, java.time.Clock.systemUTC());
 
     private ToolDispatcher dispatcher() {
         return dispatcher(ordering);
@@ -94,7 +107,9 @@ class ToolDispatcherResultsTest {
                 knowledge,
                 credentials,
                 profiles,
-                new TicketBookingUseCase(catalog, inventory, orderingPort, credentials),
+                new BookingProposalUseCase(
+                        catalog, new InMemoryBookingProposalRepository(), java.time.Clock.systemUTC()),
+                preferenceUseCase,
                 JSON,
                 new AgentMetrics(new SimpleMeterRegistry()));
     }
@@ -116,7 +131,7 @@ class ToolDispatcherResultsTest {
         void tool_la() {
             ToolInvocation call = call("hackTheSystem", Map.of());
 
-            var result = dispatcher().dispatch(call);
+            var result = dispatcher().dispatch(TURN, call);
 
             assertThat(result.outcome().failed()).isTrue();
             assertThat(result.outcome().callId()).isEqualTo(call.callId());
@@ -135,9 +150,11 @@ class ToolDispatcherResultsTest {
             };
 
             var result = dispatcher(exploding)
-                    .dispatch(call(
-                            SupportAgentTools.GET_ORDER_STATUS,
-                            Map.of("orderId", UUID.randomUUID().toString())));
+                    .dispatch(
+                            TURN,
+                            call(
+                                    SupportAgentTools.GET_ORDER_STATUS,
+                                    Map.of("orderId", UUID.randomUUID().toString())));
 
             assertThat(result.outcome().failed()).isTrue();
             assertThat(result.outcome().payload()).contains("sự cố").doesNotContain("hunter2");
@@ -152,14 +169,15 @@ class ToolDispatcherResultsTest {
         @DisplayName("mã đơn không phải UUID là found:false kèm gợi ý, KHÔNG gọi ordering và KHÔNG là lỗi")
         void ma_don_khong_hop_le() throws Exception {
             for (Object bad : new Object[] {"khong-phai-uuid", "", "   ", 12345}) {
-                var result = dispatcher().dispatch(call(SupportAgentTools.GET_ORDER_STATUS, Map.of("orderId", bad)));
+                var result =
+                        dispatcher().dispatch(TURN, call(SupportAgentTools.GET_ORDER_STATUS, Map.of("orderId", bad)));
 
                 assertThat(result.outcome().failed()).as("orderId=%s", bad).isFalse();
                 assertThat(json(result).get("found").asBoolean()).isFalse();
                 assertThat(json(result).get("reason").asText()).isEqualTo("MÃ ĐƠN KHÔNG HỢP LỆ");
                 assertThat(json(result).get("hint").asText()).contains("getCustomerProfileAndHistory");
             }
-            var missing = dispatcher().dispatch(call(SupportAgentTools.GET_ORDER_STATUS, Map.of()));
+            var missing = dispatcher().dispatch(TURN, call(SupportAgentTools.GET_ORDER_STATUS, Map.of()));
             assertThat(json(missing).get("reason").asText()).isEqualTo("MÃ ĐƠN KHÔNG HỢP LỆ");
         }
 
@@ -167,9 +185,11 @@ class ToolDispatcherResultsTest {
         @DisplayName("đơn không có (hoặc của người khác) là THÀNH CÔNG với found:false")
         void khong_co_don() throws Exception {
             var result = dispatcher()
-                    .dispatch(call(
-                            SupportAgentTools.GET_ORDER_STATUS,
-                            Map.of("orderId", UUID.randomUUID().toString())));
+                    .dispatch(
+                            TURN,
+                            call(
+                                    SupportAgentTools.GET_ORDER_STATUS,
+                                    Map.of("orderId", UUID.randomUUID().toString())));
 
             assertThat(result.outcome().failed()).isFalse();
             assertThat(json(result).get("found").asBoolean()).isFalse();
@@ -182,9 +202,11 @@ class ToolDispatcherResultsTest {
             ordering.down = true;
 
             var result = dispatcher()
-                    .dispatch(call(
-                            SupportAgentTools.GET_ORDER_STATUS,
-                            Map.of("orderId", UUID.randomUUID().toString())));
+                    .dispatch(
+                            TURN,
+                            call(
+                                    SupportAgentTools.GET_ORDER_STATUS,
+                                    Map.of("orderId", UUID.randomUUID().toString())));
 
             assertThat(result.outcome().failed()).isTrue();
             assertThat(result.outcome().payload()).contains("ĐỪNG nói là không tìm thấy đơn");
@@ -197,9 +219,11 @@ class ToolDispatcherResultsTest {
                     ordering.put(FakeCommerce.paidOrder(UUID.randomUUID(), Instant.parse("2026-10-07T03:00:00Z")));
 
             var result = dispatcher()
-                    .dispatch(call(
-                            SupportAgentTools.GET_ORDER_STATUS,
-                            Map.of("orderId", order.orderId().toString())));
+                    .dispatch(
+                            TURN,
+                            call(
+                                    SupportAgentTools.GET_ORDER_STATUS,
+                                    Map.of("orderId", order.orderId().toString())));
 
             JsonNode node = json(result);
             assertThat(node.get("found").asBoolean()).isTrue();
@@ -218,7 +242,9 @@ class ToolDispatcherResultsTest {
             OrderSummary order = ordering.put(FakeCommerce.unpaidOrder(UUID.randomUUID()));
 
             var result = dispatcher()
-                    .dispatch(call(SupportAgentTools.GET_ORDER_STATUS, Map.of("orderId", " " + order.orderId() + " ")));
+                    .dispatch(
+                            TURN,
+                            call(SupportAgentTools.GET_ORDER_STATUS, Map.of("orderId", " " + order.orderId() + " ")));
 
             JsonNode node = json(result);
             assertThat(node.get("status").asText()).isEqualTo("AWAITING_PAYMENT");
@@ -232,9 +258,11 @@ class ToolDispatcherResultsTest {
             OrderSummary order = ordering.put(FakeCommerce.paidOrder(UUID.randomUUID(), Instant.now()));
 
             var result = dispatcher()
-                    .dispatch(call(
-                            SupportAgentTools.GET_ORDER_STATUS,
-                            Map.of("orderId", order.orderId().toString())));
+                    .dispatch(
+                            TURN,
+                            call(
+                                    SupportAgentTools.GET_ORDER_STATUS,
+                                    Map.of("orderId", order.orderId().toString())));
 
             assertThat(result.outcome().payload()).doesNotContain(FakeCommerce.TOKEN);
         }
@@ -247,7 +275,8 @@ class ToolDispatcherResultsTest {
         @Test
         @DisplayName("khách chưa có đơn: orders rỗng kèm gợi ý hỏi tài khoản khác")
         void chua_co_don() throws Exception {
-            var result = dispatcher().dispatch(call(SupportAgentTools.GET_CUSTOMER_PROFILE_AND_HISTORY, Map.of()));
+            var result =
+                    dispatcher().dispatch(TURN, call(SupportAgentTools.GET_CUSTOMER_PROFILE_AND_HISTORY, Map.of()));
 
             JsonNode node = json(result);
             assertThat(result.outcome().failed()).isFalse();
@@ -264,8 +293,8 @@ class ToolDispatcherResultsTest {
             }
             ordering.mine.add(0, FakeCommerce.unpaidOrder(UUID.randomUUID()));
 
-            JsonNode node =
-                    json(dispatcher().dispatch(call(SupportAgentTools.GET_CUSTOMER_PROFILE_AND_HISTORY, Map.of())));
+            JsonNode node = json(
+                    dispatcher().dispatch(TURN, call(SupportAgentTools.GET_CUSTOMER_PROFILE_AND_HISTORY, Map.of())));
 
             assertThat(node.get("orderCount").asInt()).isEqualTo(5);
             assertThat(node.get("orders")).hasSize(5);
@@ -291,7 +320,7 @@ class ToolDispatcherResultsTest {
                 profiles.profile = new CustomerProfile("Tên", c.email(), c.phone());
 
                 JsonNode customer = json(dispatcher()
-                                .dispatch(call(SupportAgentTools.GET_CUSTOMER_PROFILE_AND_HISTORY, Map.of())))
+                                .dispatch(TURN, call(SupportAgentTools.GET_CUSTOMER_PROFILE_AND_HISTORY, Map.of())))
                         .get("customer");
 
                 assertThat(
@@ -321,7 +350,7 @@ class ToolDispatcherResultsTest {
         @Test
         @DisplayName("không ra gì là THÀNH CÔNG found:false kèm gợi ý, và không kèm EventRef nào")
         void khong_ra_gi() throws Exception {
-            var result = dispatcher().dispatch(call(SupportAgentTools.FIND_EVENTS, Map.of("query", "Rồng Vàng")));
+            var result = dispatcher().dispatch(TURN, call(SupportAgentTools.FIND_EVENTS, Map.of("query", "Rồng Vàng")));
 
             assertThat(result.outcome().failed()).isFalse();
             assertThat(json(result).get("found").asBoolean()).isFalse();
@@ -337,8 +366,11 @@ class ToolDispatcherResultsTest {
                     brief("kich-noi", "Kịch nói", 1, null, null));
 
             var result = dispatcher()
-                    .dispatch(call(
-                            SupportAgentTools.FIND_EVENTS, Map.of("query", "nhạc", "city", "Hà Nội", "category", "x")));
+                    .dispatch(
+                            TURN,
+                            call(
+                                    SupportAgentTools.FIND_EVENTS,
+                                    Map.of("query", "nhạc", "city", "Hà Nội", "category", "x")));
 
             JsonNode node = json(result);
             assertThat(node.get("found").asBoolean()).isTrue();
@@ -361,7 +393,8 @@ class ToolDispatcherResultsTest {
         void nhieu_suat() throws Exception {
             catalog.found = List.of(brief("a", "A", 3, Instant.parse("2026-10-02T13:00:00Z"), 1L));
 
-            JsonNode event = json(dispatcher().dispatch(call(SupportAgentTools.FIND_EVENTS, Map.of("query", "a"))))
+            JsonNode event = json(dispatcher()
+                            .dispatch(TURN, call(SupportAgentTools.FIND_EVENTS, Map.of("query", "a"))))
                     .get("events")
                     .get(0);
 
@@ -373,7 +406,7 @@ class ToolDispatcherResultsTest {
         @Test
         @DisplayName("tham số bỏ trống được chuyển nguyên là null cho cổng danh mục")
         void tham_so_bo_trong() {
-            dispatcher().dispatch(call(SupportAgentTools.FIND_EVENTS, Map.of()));
+            dispatcher().dispatch(TURN, call(SupportAgentTools.FIND_EVENTS, Map.of()));
 
             assertThat(catalog.queries).containsExactly("null|null|null");
         }
@@ -383,7 +416,7 @@ class ToolDispatcherResultsTest {
         void catalog_hong() {
             catalog.down = true;
 
-            var result = dispatcher().dispatch(call(SupportAgentTools.FIND_EVENTS, Map.of("query", "x")));
+            var result = dispatcher().dispatch(TURN, call(SupportAgentTools.FIND_EVENTS, Map.of("query", "x")));
 
             assertThat(result.outcome().failed()).isTrue();
             assertThat(result.outcome().payload()).contains("ĐỪNG nói là không có sự kiện nào");
@@ -399,7 +432,7 @@ class ToolDispatcherResultsTest {
         @DisplayName("thiếu slug hoặc slug trống là found:false kèm gợi ý gọi findEvents")
         void thieu_slug() throws Exception {
             for (Map<String, Object> args : List.of(Map.<String, Object>of(), Map.<String, Object>of("slug", "  "))) {
-                var result = dispatcher().dispatch(call(SupportAgentTools.GET_EVENT_DETAILS, args));
+                var result = dispatcher().dispatch(TURN, call(SupportAgentTools.GET_EVENT_DETAILS, args));
 
                 assertThat(result.outcome().failed()).isFalse();
                 assertThat(json(result).get("reason").asText()).isEqualTo("THIẾU SLUG");
@@ -409,7 +442,8 @@ class ToolDispatcherResultsTest {
         @Test
         @DisplayName("slug không có thật là found:false dặn đừng tự dựng slug từ tên")
         void slug_khong_co() throws Exception {
-            var result = dispatcher().dispatch(call(SupportAgentTools.GET_EVENT_DETAILS, Map.of("slug", "tu-bia")));
+            var result =
+                    dispatcher().dispatch(TURN, call(SupportAgentTools.GET_EVENT_DETAILS, Map.of("slug", "tu-bia")));
 
             assertThat(result.outcome().failed()).isFalse();
             assertThat(json(result).get("hint").asText()).contains("Đừng tự dựng slug");
@@ -438,7 +472,7 @@ class ToolDispatcherResultsTest {
             catalog.details.put(detail, ZoneAdmission.SEATED);
 
             var result = dispatcher()
-                    .dispatch(call(SupportAgentTools.GET_EVENT_DETAILS, Map.of("slug", "  dem-nhac-trinh  ")));
+                    .dispatch(TURN, call(SupportAgentTools.GET_EVENT_DETAILS, Map.of("slug", "  dem-nhac-trinh  ")));
 
             JsonNode node = json(result);
             assertThat(node.get("found").asBoolean()).isTrue();
@@ -470,7 +504,8 @@ class ToolDispatcherResultsTest {
                             List.of(new EventDetail.Session(UUID.randomUUID(), null, null, null, List.of()))),
                     ZoneAdmission.SEATED);
 
-            JsonNode node = json(dispatcher().dispatch(call(SupportAgentTools.GET_EVENT_DETAILS, Map.of("slug", "a"))));
+            JsonNode node =
+                    json(dispatcher().dispatch(TURN, call(SupportAgentTools.GET_EVENT_DETAILS, Map.of("slug", "a"))));
 
             assertThat(node.has("summary")).isFalse();
             assertThat(node.has("description")).isFalse();
@@ -485,7 +520,7 @@ class ToolDispatcherResultsTest {
         void catalog_hong() {
             catalog.down = true;
 
-            var result = dispatcher().dispatch(call(SupportAgentTools.GET_EVENT_DETAILS, Map.of("slug", "a")));
+            var result = dispatcher().dispatch(TURN, call(SupportAgentTools.GET_EVENT_DETAILS, Map.of("slug", "a")));
 
             assertThat(result.outcome().failed()).isTrue();
             assertThat(result.outcome().payload()).contains("thử lại sau");
@@ -501,7 +536,7 @@ class ToolDispatcherResultsTest {
         void ma_khong_hop_le() throws Exception {
             for (Map<String, Object> args :
                     List.of(Map.<String, Object>of(), Map.<String, Object>of("eventId", "xyz"))) {
-                var result = dispatcher().dispatch(call(SupportAgentTools.GET_EVENT_RULES, args));
+                var result = dispatcher().dispatch(TURN, call(SupportAgentTools.GET_EVENT_RULES, args));
 
                 assertThat(result.outcome().failed()).isFalse();
                 assertThat(json(result).get("reason").asText()).isEqualTo("MÃ SỰ KIỆN KHÔNG HỢP LỆ");
@@ -512,9 +547,11 @@ class ToolDispatcherResultsTest {
         @DisplayName("chưa công bố quy định là found:false — mô hình không được bịa quy định")
         void chua_cong_bo() throws Exception {
             var result = dispatcher()
-                    .dispatch(call(
-                            SupportAgentTools.GET_EVENT_RULES,
-                            Map.of("eventId", UUID.randomUUID().toString())));
+                    .dispatch(
+                            TURN,
+                            call(
+                                    SupportAgentTools.GET_EVENT_RULES,
+                                    Map.of("eventId", UUID.randomUUID().toString())));
 
             assertThat(result.outcome().failed()).isFalse();
             assertThat(json(result).get("reason").asText()).contains("CHƯA CÓ QUY ĐỊNH");
@@ -533,7 +570,8 @@ class ToolDispatcherResultsTest {
                 knowledge.publishRules(eventId, "Đêm nhạc Trịnh", c.policy());
 
                 JsonNode node = json(dispatcher()
-                        .dispatch(call(SupportAgentTools.GET_EVENT_RULES, Map.of("eventId", eventId.toString()))));
+                        .dispatch(
+                                TURN, call(SupportAgentTools.GET_EVENT_RULES, Map.of("eventId", eventId.toString()))));
 
                 assertThat(node.get("found").asBoolean()).isTrue();
                 assertThat(node.get("eventTitle").asText()).isEqualTo("Đêm nhạc Trịnh");
@@ -544,8 +582,8 @@ class ToolDispatcherResultsTest {
     }
 
     @Nested
-    @DisplayName("initiateTicketBooking")
-    class Booking {
+    @DisplayName("proposeBooking")
+    class Proposing {
 
         private final UUID eventSessionId = UUID.randomUUID();
 
@@ -560,103 +598,299 @@ class ToolDispatcherResultsTest {
         }
 
         @Test
-        @DisplayName(
-                "thiếu slug, sessionId (hoặc không phải UUID) hay zoneCode thì booked:false THIẾU THAM SỐ, không chạm kho chỗ")
-        void thieu_tham_so() throws Exception {
-            String session = eventSessionId.toString();
-            List<Map<String, Object>> bad = List.of(
-                    args(null, session, "A", 2),
-                    args(" ", session, "A", 2),
-                    args("dem", null, "A", 2),
-                    args("dem", "khong-phai-uuid", "A", 2),
-                    args("dem", session, null, 2),
-                    args("dem", session, "  ", 2));
-            for (Map<String, Object> arguments : bad) {
-                var result = dispatcher().dispatch(call(SupportAgentTools.INITIATE_TICKET_BOOKING, arguments));
+        @DisplayName("thiếu slug thì proposed:false THIẾU SLUG kèm gợi ý gọi findEvents")
+        void thieu_slug() throws Exception {
+            for (Map<String, Object> arguments : List.of(
+                    args(null, eventSessionId.toString(), "A", 2), args(" ", eventSessionId.toString(), "A", 2))) {
+                var result = dispatcher().dispatch(TURN, call(SupportAgentTools.PROPOSE_BOOKING, arguments));
 
-                assertThat(result.outcome().failed()).as("%s", arguments).isFalse();
-                assertThat(json(result).get("booked").asBoolean()).isFalse();
-                assertThat(json(result).get("reason").asText()).isEqualTo("THIẾU THAM SỐ");
+                assertThat(result.outcome().failed()).isFalse();
+                assertThat(json(result).get("reason").asText()).isEqualTo("THIẾU SLUG");
+                assertThat(json(result).get("hint").asText()).contains("findEvents");
             }
             assertThat(inventory.holdKeys).isEmpty();
+        }
+
+        @Test
+        @DisplayName("chỉ có slug + tên hạng vé: sự kiện một suất thì tự chọn suất và mã khu, lập được đề xuất")
+        void tu_tra_suat_va_khu_theo_ten_hang_ve() throws Exception {
+            catalog.details.put(FakeCommerce.sampleEvent(eventSessionId), ZoneAdmission.STANDING);
+            Map<String, Object> arguments = args("dem-nhac-trinh", null, null, 1);
+            arguments.put("ticketType", "phổ thông");
+
+            var result = dispatcher().dispatch(TURN, call(SupportAgentTools.PROPOSE_BOOKING, arguments));
+
+            JsonNode node = json(result);
+            assertThat(node.get("proposed").asBoolean()).isTrue();
+            assertThat(node.get("zoneCode").asText()).isEqualTo("GA");
+            assertThat(result.action()).isNotNull();
+        }
+
+        @Test
+        @DisplayName("mô hình điền TÊN khu vào zoneCode và sessionId sai dạng: vẫn tự tra ra đúng mã")
+        void zoneCode_la_ten_khu() throws Exception {
+            catalog.details.put(FakeCommerce.sampleEvent(eventSessionId), ZoneAdmission.SEATED);
+
+            var result = dispatcher()
+                    .dispatch(
+                            TURN,
+                            call(
+                                    SupportAgentTools.PROPOSE_BOOKING,
+                                    args("dem-nhac-trinh", "khong-phai-uuid", "Khán đài A", 2)));
+
+            assertThat(json(result).get("proposed").asBoolean()).isTrue();
+            assertThat(json(result).get("zoneCode").asText()).isEqualTo("A");
+        }
+
+        @Test
+        @DisplayName("hạng vé không khớp: CHƯA RÕ HẠNG VÉ kèm danh sách hạng để hỏi khách")
+        void hang_ve_khong_khop() throws Exception {
+            catalog.details.put(FakeCommerce.sampleEvent(eventSessionId), ZoneAdmission.SEATED);
+            Map<String, Object> arguments = args("dem-nhac-trinh", null, null, 1);
+            arguments.put("ticketType", "hạng kim cương");
+
+            JsonNode node = json(dispatcher().dispatch(TURN, call(SupportAgentTools.PROPOSE_BOOKING, arguments)));
+
+            assertThat(node.get("proposed").asBoolean()).isFalse();
+            assertThat(node.get("reason").asText()).isEqualTo("CHƯA RÕ HẠNG VÉ");
+            assertThat(node.get("tiers")).hasSize(2);
+            assertThat(node.get("hint").asText()).contains("Hỏi khách");
+        }
+
+        @Test
+        @DisplayName("sự kiện nhiều suất mà không có sessionId: CHƯA RÕ SUẤT kèm danh sách suất theo giờ Việt Nam")
+        void nhieu_suat() throws Exception {
+            List<EventDetail.Tier> tiers = List.of(new EventDetail.Tier("Phổ thông", 450_000L, "GA", "Khu đứng"));
+            Instant t1 = Instant.parse("2026-11-20T13:00:00Z");
+            Instant t2 = Instant.parse("2026-11-21T13:00:00Z");
+            catalog.details.put(
+                    new EventDetail(
+                            "hai-suat",
+                            "Hai suất",
+                            null,
+                            null,
+                            "nhac-song",
+                            "Hà Nội",
+                            "Nhà hát",
+                            "1 Tràng Tiền",
+                            List.of(
+                                    new EventDetail.Session(UUID.randomUUID(), t1, t1, t1, tiers),
+                                    new EventDetail.Session(UUID.randomUUID(), t2, t2, t2, tiers))),
+                    ZoneAdmission.STANDING);
+            Map<String, Object> arguments = args("hai-suat", null, null, 1);
+            arguments.put("ticketType", "Phổ thông");
+
+            JsonNode node = json(dispatcher().dispatch(TURN, call(SupportAgentTools.PROPOSE_BOOKING, arguments)));
+
+            assertThat(node.get("reason").asText()).isEqualTo("CHƯA RÕ SUẤT");
+            assertThat(node.get("sessions")).hasSize(2);
+            assertThat(node.get("sessions").get(0).get("vietnamTime").asText()).isEqualTo("20:00 ngày 20/11/2026");
+        }
+
+        @Test
+        @DisplayName("slug không có thật và không có sessionId: báo slug sai, gợi ý gọi findEvents")
+        void slug_sai() throws Exception {
+            Map<String, Object> arguments = args("khong-co", null, null, 1);
+            arguments.put("ticketType", "VIP");
+
+            JsonNode node = json(dispatcher().dispatch(TURN, call(SupportAgentTools.PROPOSE_BOOKING, arguments)));
+
+            assertThat(node.get("proposed").asBoolean()).isFalse();
+            assertThat(node.get("hint").asText()).contains("findEvents");
         }
 
         @Test
         @DisplayName("số lượng không phải số là THIẾU SỐ LƯỢNG; mô hình điền '2' dạng chuỗi vẫn hiểu là hai vé")
         void so_luong() throws Exception {
             catalog.details.put(FakeCommerce.sampleEvent(eventSessionId), ZoneAdmission.SEATED);
-            ordering.nextOrder = new PlacedOrder(UUID.randomUUID(), "NT-1", 100L, "https://pay/x", null);
             String session = eventSessionId.toString();
 
             var notNumber = dispatcher()
-                    .dispatch(call(
-                            SupportAgentTools.INITIATE_TICKET_BOOKING, args("dem-nhac-trinh", session, "A", "hai")));
+                    .dispatch(
+                            TURN, call(SupportAgentTools.PROPOSE_BOOKING, args("dem-nhac-trinh", session, "A", "hai")));
             assertThat(json(notNumber).get("reason").asText()).isEqualTo("THIẾU SỐ LƯỢNG");
 
             var asString = dispatcher()
-                    .dispatch(call(
-                            SupportAgentTools.INITIATE_TICKET_BOOKING, args("dem-nhac-trinh", session, "A", " 2 ")));
+                    .dispatch(
+                            TURN, call(SupportAgentTools.PROPOSE_BOOKING, args("dem-nhac-trinh", session, "A", " 2 ")));
             JsonNode node = json(asString);
-            assertThat(node.get("booked").asBoolean()).isTrue();
+            assertThat(node.get("proposed").asBoolean()).isTrue();
             assertThat(node.get("quantity").asInt()).isEqualTo(2);
-            // Đơn không có hạn thanh toán thì không bịa ra một mốc.
-            assertThat(node.has("paymentExpiresVietnamTime")).isFalse();
-            assertThat(node.get("checkoutUrl").asText()).isEqualTo("https://pay/x");
-            assertThat(node.get("nextStep").asText()).contains("ĐỪNG tự viết đường dẫn khác");
+            assertThat(node.get("eventTitle").asText()).isEqualTo("Đêm nhạc Trịnh");
+            assertThat(node.get("zoneCode").asText()).isEqualTo("A");
+            assertThat(node.get("unitPriceVnd").asLong()).isEqualTo(1_800_000L);
+            assertThat(node.get("totalVnd").asLong()).isEqualTo(3_600_000L);
+            assertThat(node.get("proposalId").asText()).isNotBlank();
+            assertThat(node.get("sessionVietnamTime").asText()).contains("ngày");
+            assertThat(node.get("expiresVietnamTime").asText()).contains("ngày");
+            assertThat(node.get("nextStep").asText()).contains("ĐỪNG nói là đã đặt");
+            // Kết quả tool không có đường dẫn thanh toán nào để mô hình chép lại.
+            assertThat(node.has("checkoutUrl")).isFalse();
         }
 
         @Test
-        @DisplayName("vượt trần số vé qua chat là booked:false kèm lý do, không phải lỗi")
+        @DisplayName("vượt trần số vé qua chat là proposed:false kèm lý do, không phải lỗi")
         void vuot_tran() throws Exception {
             catalog.details.put(FakeCommerce.sampleEvent(eventSessionId), ZoneAdmission.SEATED);
 
             var result = dispatcher()
-                    .dispatch(call(
-                            SupportAgentTools.INITIATE_TICKET_BOOKING,
-                            args("dem-nhac-trinh", eventSessionId.toString(), "A", 50)));
+                    .dispatch(
+                            TURN,
+                            call(
+                                    SupportAgentTools.PROPOSE_BOOKING,
+                                    args("dem-nhac-trinh", eventSessionId.toString(), "A", 50)));
 
             assertThat(result.outcome().failed()).isFalse();
-            assertThat(json(result).get("booked").asBoolean()).isFalse();
+            assertThat(json(result).get("proposed").asBoolean()).isFalse();
             assertThat(json(result).get("reason").asText()).contains("tối đa 6 vé");
             assertThat(inventory.holdKeys).isEmpty();
         }
 
         @Test
-        @DisplayName("ordering không phản hồi cả hai lần: báo 'chưa xác nhận', dặn đừng đặt lại, và GIỮ chỗ")
-        void ordering_hong_luc_dat_don() throws Exception {
-            catalog.details.put(FakeCommerce.sampleEvent(eventSessionId), ZoneAdmission.SEATED);
-            ordering.placeFailure = new RemoteCallException("ordering-service", "giả: hỏng", null);
+        @DisplayName("catalog không phản hồi là LỖI dặn đừng nói 'hết vé'")
+        void catalog_hong() throws Exception {
+            catalog.down = true;
 
             var result = dispatcher()
-                    .dispatch(call(
-                            SupportAgentTools.INITIATE_TICKET_BOOKING,
-                            args("dem-nhac-trinh", eventSessionId.toString(), "A", 2)));
+                    .dispatch(
+                            TURN,
+                            call(
+                                    SupportAgentTools.PROPOSE_BOOKING,
+                                    args("dem-nhac-trinh", eventSessionId.toString(), "A", 2)));
 
-            // Epic 6 (R-25): ordering quá hạn thì chưa biết đơn đã tạo chưa. Hỏi lại cùng khoá một lần;
-            // vẫn không biết thì KHÔNG nhả chỗ (đơn có thể đã commit) và dặn mô hình đừng đặt lại —
-            // kết quả là booked=false chứ không phải lỗi tool.
-            assertThat(result.outcome().failed()).isFalse();
-            assertThat(json(result).get("booked").asBoolean()).isFalse();
-            assertThat(json(result).get("reason").asText()).contains("Đừng gọi đặt vé lại");
-            assertThat(inventory.released).isEmpty();
+            assertThat(result.outcome().failed()).isTrue();
+            assertThat(result.outcome().payload()).contains("ĐỪNG nói là hết vé");
         }
 
         @Test
-        @DisplayName("khoá idempotency suy từ callId của lời gọi: cùng lời gọi lặp lại không đặt hai đơn")
-        void khoa_idempotency_theo_call_id() {
+        @DisplayName("cùng lời gọi lặp lại: đề xuất sau thay đề xuất trước, không bao giờ có hold hay đơn")
+        void lap_lai_khong_tao_don() throws Exception {
             catalog.details.put(FakeCommerce.sampleEvent(eventSessionId), ZoneAdmission.SEATED);
-            ordering.nextOrder = new PlacedOrder(UUID.randomUUID(), "NT-1", 100L, "https://pay/x", null);
-            ToolInvocation call = call(
-                    SupportAgentTools.INITIATE_TICKET_BOOKING,
-                    args("dem-nhac-trinh", eventSessionId.toString(), "A", 1));
+            ToolInvocation call =
+                    call(SupportAgentTools.PROPOSE_BOOKING, args("dem-nhac-trinh", eventSessionId.toString(), "A", 1));
             ToolDispatcher dispatcher = dispatcher();
 
-            dispatcher.dispatch(call);
-            dispatcher.dispatch(call);
+            String first =
+                    json(dispatcher.dispatch(TURN, call)).get("proposalId").asText();
+            String second =
+                    json(dispatcher.dispatch(TURN, call)).get("proposalId").asText();
 
-            assertThat(inventory.holdKeys).containsExactly("chat-hold-" + call.callId(), "chat-hold-" + call.callId());
-            assertThat(ordering.placeKeys)
-                    .containsExactly("chat-order-" + call.callId(), "chat-order-" + call.callId());
+            assertThat(second).isNotEqualTo(first);
+            assertThat(inventory.holdKeys).isEmpty();
+            assertThat(ordering.placeKeys).isEmpty();
+        }
+    }
+
+    @Nested
+    @DisplayName("sở thích khách: ghi nhớ, xoá, và hồ sơ kèm sở thích + sự kiện đã mua")
+    class Preferences {
+
+        @Test
+        @DisplayName("ghi nhớ: lưu phần hợp lệ của đúng người đang chat, báo lại phần bị bỏ")
+        void ghi_nho() throws Exception {
+            JsonNode node = json(dispatcher()
+                    .dispatch(
+                            TURN,
+                            call(
+                                    SupportAgentTools.REMEMBER_CUSTOMER_PREFERENCES,
+                                    Map.of(
+                                            "categories",
+                                            "nhac-song, nhạc trẻ",
+                                            "city",
+                                            "Đà Nẵng",
+                                            "maxBudgetVnd",
+                                            500000))));
+
+            assertThat(node.get("saved").asBoolean()).isTrue();
+            assertThat(node.get("preferences").get("categories"))
+                    .extracting(JsonNode::asText)
+                    .containsExactly("nhac-song");
+            assertThat(node.get("preferences").get("maxBudgetVnd").asLong()).isEqualTo(500_000L);
+            assertThat(node.get("ignored").get(0).asText()).contains("nhạc trẻ");
+            assertThat(preferenceRows.rows).containsOnlyKeys(TURN.userId());
+        }
+
+        @Test
+        @DisplayName("ghi nhớ mà không có gì hợp lệ: saved=false kèm lời dặn đừng nói là đã nhớ")
+        void ghi_nho_khong_co_gi() throws Exception {
+            JsonNode node = json(dispatcher()
+                    .dispatch(
+                            TURN,
+                            call(SupportAgentTools.REMEMBER_CUSTOMER_PREFERENCES, Map.of("note", "gọi 0905123456"))));
+
+            assertThat(node.get("saved").asBoolean()).isFalse();
+            assertThat(node.get("hint").asText()).contains("đừng nói là đã ghi nhớ");
+            assertThat(preferenceRows.rows).isEmpty();
+        }
+
+        @Test
+        @DisplayName("xoá: deleted=true lần đầu, false lần sau")
+        void xoa() throws Exception {
+            preferenceUseCase.remember(
+                    TURN.userId(), new CustomerPreferenceUseCase.Update(List.of("the-thao"), null, null, null));
+
+            JsonNode first =
+                    json(dispatcher().dispatch(TURN, call(SupportAgentTools.FORGET_CUSTOMER_PREFERENCES, Map.of())));
+            JsonNode second =
+                    json(dispatcher().dispatch(TURN, call(SupportAgentTools.FORGET_CUSTOMER_PREFERENCES, Map.of())));
+
+            assertThat(first.get("deleted").asBoolean()).isTrue();
+            assertThat(second.get("deleted").asBoolean()).isFalse();
+            assertThat(preferenceRows.rows).isEmpty();
+        }
+
+        @Test
+        @DisplayName("hồ sơ chưa có sở thích: preferences.none kèm gợi ý hỏi 1–2 câu")
+        void ho_so_chua_co_so_thich() throws Exception {
+            JsonNode prefs = json(dispatcher()
+                            .dispatch(TURN, call(SupportAgentTools.GET_CUSTOMER_PROFILE_AND_HISTORY, Map.of())))
+                    .get("preferences");
+
+            assertThat(prefs.get("none").asBoolean()).isTrue();
+            assertThat(prefs.get("hint").asText()).contains("1–2 câu");
+        }
+
+        @Test
+        @DisplayName("hồ sơ có sở thích đã lưu và tên sự kiện của các đơn ĐÃ THANH TOÁN, không trùng")
+        void ho_so_co_so_thich_va_su_kien_da_mua() throws Exception {
+            preferenceUseCase.remember(
+                    TURN.userId(), new CustomerPreferenceUseCase.Update(List.of("nhac-song"), "Huế", 400_000L, null));
+            OrderSummary paid1 = FakeCommerce.paidOrder(UUID.randomUUID(), Instant.parse("2026-10-07T03:00:00Z"));
+            OrderSummary paid2 = FakeCommerce.paidOrder(UUID.randomUUID(), Instant.parse("2026-10-08T03:00:00Z"));
+            OrderSummary unpaid = FakeCommerce.unpaidOrder(UUID.randomUUID());
+            ordering.mine.addAll(List.of(paid1, paid2, unpaid));
+            catalog.details.sessionEvents.put(
+                    paid1.eventSessionId(),
+                    new SessionEvent(paid1.eventSessionId(), paid1.eventId(), "Đêm nhạc Trịnh"));
+            catalog.details.sessionEvents.put(
+                    paid2.eventSessionId(),
+                    new SessionEvent(paid2.eventSessionId(), paid2.eventId(), "Đêm nhạc Trịnh"));
+            catalog.details.sessionEvents.put(
+                    unpaid.eventSessionId(), new SessionEvent(unpaid.eventSessionId(), unpaid.eventId(), "Chưa trả"));
+
+            JsonNode node = json(
+                    dispatcher().dispatch(TURN, call(SupportAgentTools.GET_CUSTOMER_PROFILE_AND_HISTORY, Map.of())));
+
+            assertThat(node.get("purchasedEvents")).extracting(JsonNode::asText).containsExactly("Đêm nhạc Trịnh");
+            assertThat(node.get("preferences").get("categories").get(0).asText())
+                    .isEqualTo("nhac-song");
+            assertThat(node.get("preferences").get("cities").get(0).asText()).isEqualTo("Huế");
+            assertThat(node.get("preferences").get("maxBudgetVnd").asLong()).isEqualTo(400_000L);
+        }
+
+        @Test
+        @DisplayName("catalog sập ở bước tra sự kiện đã mua: hồ sơ vẫn trả đơn, chỉ thiếu purchasedEvents")
+        void catalog_sap_van_tra_don() throws Exception {
+            ordering.mine.add(FakeCommerce.paidOrder(UUID.randomUUID(), Instant.parse("2026-10-07T03:00:00Z")));
+            catalog.details.sessionLookupFails = true;
+
+            var result =
+                    dispatcher().dispatch(TURN, call(SupportAgentTools.GET_CUSTOMER_PROFILE_AND_HISTORY, Map.of()));
+            JsonNode node = json(result);
+
+            assertThat(result.outcome().failed()).isFalse();
+            assertThat(node.get("orders")).hasSize(1);
+            assertThat(node.has("purchasedEvents")).isFalse();
         }
     }
 }

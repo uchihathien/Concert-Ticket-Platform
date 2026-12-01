@@ -31,7 +31,13 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
-/** Bảng Nhân sự của ban tổ chức, và danh sách sự kiện mà chính người gọi được soát. */
+/**
+ * Bảng phân công soát vé của ban tổ chức, và danh sách sự kiện mà chính người gọi được soát.
+ *
+ * <p>Mỗi dòng là một thành viên có vai Staff. Các cột lời mời ({@code status}, {@code invitedAt}…)
+ * chỉ còn ý nghĩa với nhân viên được mời theo luồng cũ — luồng đó đã ngừng, xem
+ * {@code StaffInvitationHandler}. Thành viên thêm theo cách mới luôn {@code ACTIVE}.
+ */
 @Service
 public class StaffQueries {
 
@@ -76,6 +82,8 @@ public class StaffQueries {
      *
      * @param invitedAt {@code null} với nhân viên có từ trước khi có mục Nhân sự
      * @param invitedBy tên người mời / người tạo, để hiển thị
+     * @param eventIds sự kiện của các phân công CÒN HIỆU LỰC — giữ cho client cũ
+     * @param assignments mọi phân công, kể cả đã hết hạn, kèm trạng thái
      * @param username chỉ với {@code ACCOUNT}
      * @param accessUntil mốc gia hạn tay, chỉ với {@code ACCOUNT}
      */
@@ -89,10 +97,32 @@ public class StaffQueries {
             String expiresAt,
             String activatedAt,
             List<UUID> eventIds,
+            List<AssignmentRow> assignments,
             String kind,
             String username,
             String phone,
             String accessUntil) {}
+
+    /**
+     * @param eventSessionId {@code null} khi gán cả sự kiện
+     * @param status {@code UPCOMING} sắp tới · {@code ONGOING} đang diễn ra · {@code EXPIRED} đã hết
+     *     hạn · {@code UNKNOWN} chưa đọc được lịch diễn
+     */
+    public record AssignmentRow(
+            UUID eventId, UUID eventSessionId, String eventTitle, String startsAt, String expiresAt, String status) {
+
+        static AssignmentRow from(CheckinAssignmentPort.Assignment assignment) {
+            return new AssignmentRow(
+                    assignment.eventId(),
+                    assignment.eventSessionId(),
+                    assignment.eventTitle(),
+                    assignment.startsAt() == null ? null : assignment.startsAt().toString(),
+                    assignment.expiresAt() == null
+                            ? null
+                            : assignment.expiresAt().toString(),
+                    assignment.status());
+        }
+    }
 
     /**
      * @param restricted false nghĩa là người gọi quản lý được sự kiện của tổ chức nên soát mọi sự
@@ -130,7 +160,7 @@ public class StaffQueries {
                 .stream()
                 .collect(Collectors.toMap(UserRepository.UserRecord::id, Function.identity()));
 
-        Map<UserId, List<UUID>> events;
+        Map<UserId, List<CheckinAssignmentPort.Assignment>> events;
         try {
             events = assignments.byOrganization(organizationId);
         } catch (CheckinAssignmentPort.AssignmentsUnavailableException e) {
@@ -138,8 +168,8 @@ public class StaffQueries {
             // và ghi đè một danh sách rỗng lên danh sách thật.
             log.warn("Không đọc được việc gán sự kiện: {}", e.getMessage(), e);
             throw new ApiException(
-                    IdentityErrorCode.STAFF_INVITE_UNAVAILABLE,
-                    "Chưa tải được danh sách nhân sự. Thử lại sau ít phút.");
+                    IdentityErrorCode.CHECKIN_ASSIGNMENTS_UNAVAILABLE,
+                    "Chưa tải được danh sách phân công. Thử lại sau ít phút.");
         }
 
         Instant now = clock.instant();
@@ -147,6 +177,7 @@ public class StaffQueries {
                 .filter(byId::containsKey)
                 .map(id -> {
                     UserRepository.UserRecord user = byId.get(id);
+                    List<CheckinAssignmentPort.Assignment> mine = events.getOrDefault(id, List.of());
                     StaffAccount account = pinAccounts.get(id);
                     if (account != null) {
                         UserRepository.UserRecord creator =
@@ -162,7 +193,8 @@ public class StaffQueries {
                                         : (creator.fullName() != null ? creator.fullName() : creator.email()),
                                 null,
                                 null,
-                                events.getOrDefault(id, List.of()),
+                                activeEventIds(mine),
+                                mine.stream().map(AssignmentRow::from).toList(),
                                 "ACCOUNT",
                                 account.username(),
                                 user.phone(),
@@ -187,12 +219,21 @@ public class StaffQueries {
                             invitation == null || invitation.activatedAt() == null
                                     ? null
                                     : invitation.activatedAt().toString(),
-                            events.getOrDefault(id, List.of()),
+                            activeEventIds(mine),
+                            mine.stream().map(AssignmentRow::from).toList(),
                             "INVITATION",
                             null,
                             user.phone(),
                             null);
                 })
+                .toList();
+    }
+
+    private static List<UUID> activeEventIds(List<CheckinAssignmentPort.Assignment> assignments) {
+        return assignments.stream()
+                .filter(CheckinAssignmentPort.Assignment::active)
+                .map(CheckinAssignmentPort.Assignment::eventId)
+                .distinct()
                 .toList();
     }
 
@@ -207,7 +248,8 @@ public class StaffQueries {
         } catch (CheckinAssignmentPort.AssignmentsUnavailableException e) {
             log.warn("Không đọc được sự kiện được gán: {}", e.getMessage(), e);
             throw new ApiException(
-                    IdentityErrorCode.STAFF_INVITE_UNAVAILABLE, "Chưa tải được sự kiện được gán. Thử lại sau ít phút.");
+                    IdentityErrorCode.CHECKIN_ASSIGNMENTS_UNAVAILABLE,
+                    "Chưa tải được sự kiện được gán. Thử lại sau ít phút.");
         }
     }
 

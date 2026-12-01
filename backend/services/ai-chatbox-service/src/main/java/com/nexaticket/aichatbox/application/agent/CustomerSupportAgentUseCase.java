@@ -4,8 +4,10 @@ package com.nexaticket.aichatbox.application.agent;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nexaticket.aichatbox.application.AiChatboxErrorCode;
+import com.nexaticket.aichatbox.application.booking.ChatBookingFlow;
 import com.nexaticket.aichatbox.application.handoff.HandoffUseCase;
 import com.nexaticket.aichatbox.application.handoff.SupportCaseUseCase;
+import com.nexaticket.aichatbox.domain.model.ActionCard;
 import com.nexaticket.aichatbox.domain.model.ChatRole;
 import com.nexaticket.aichatbox.domain.model.EventRef;
 import com.nexaticket.aichatbox.domain.model.Exchange;
@@ -33,6 +35,7 @@ import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.stereotype.Service;
 
 /**
@@ -77,6 +80,8 @@ public class CustomerSupportAgentUseCase {
     private final AgentProperties properties;
     private final AgentMetrics metrics;
     private final ObjectMapper json;
+    /** Luồng đặt vé bằng chip — {@code null} ở các test chỉ thử vòng ReAct. */
+    private final ChatBookingFlow bookingFlow;
 
     public CustomerSupportAgentUseCase(
             ChatHistoryPort history,
@@ -89,6 +94,23 @@ public class CustomerSupportAgentUseCase {
             AgentProperties properties,
             AgentMetrics metrics,
             ObjectMapper json) {
+        this(history, embeddings, knowledge, llm, tools, handoffs, supportCases, properties, metrics, json, null);
+    }
+
+    @Autowired
+    public CustomerSupportAgentUseCase(
+            ChatHistoryPort history,
+            EmbeddingPort embeddings,
+            VectorStorePort knowledge,
+            LlmProviderPort llm,
+            ToolDispatcher tools,
+            HandoffUseCase handoffs,
+            SupportCaseUseCase supportCases,
+            AgentProperties properties,
+            AgentMetrics metrics,
+            ObjectMapper json,
+            ChatBookingFlow bookingFlow) {
+        this.bookingFlow = bookingFlow;
         this.history = history;
         this.embeddings = embeddings;
         this.knowledge = knowledge;
@@ -189,12 +211,36 @@ public class CustomerSupportAgentUseCase {
             return escalate(sessionId, userId, userQuery, HandoffTrigger.CUSTOMER_REQUEST, "Khách yêu cầu gặp người");
         }
 
+        // Bước 1d — đặt vé bằng chip: "cho mình 2 vé …", khách bấm chip suất/khu/số vé, "mình thanh
+        // toán chưa". Không hỏi mô hình — xem ChatBookingFlow: mỗi bước là một tra cứu có đáp án duy
+        // nhất, và mô hình 7B làm sai đúng những bước ấy. Câu không thuộc luồng thì đi tiếp như cũ.
+        if (bookingFlow != null) {
+            Optional<ChatBookingFlow.Turn> booking = bookingFlow.handle(sessionId, userId, userQuery);
+            if (booking.isPresent()) {
+                history.appendTurn(
+                        sessionId,
+                        userId,
+                        userQuery,
+                        ChatRole.ASSISTANT,
+                        booking.get().answer());
+                return new AgentReply(
+                        sessionId,
+                        booking.get().answer(),
+                        List.of(),
+                        booking.get().card());
+            }
+        }
+
         // Bước 2 — RAG.
         List<KnowledgeChunk> context = retrieve(userQuery);
 
         // Bước 3 — ghép prompt. Ngữ cảnh đi vào MESSAGE, không vào prompt hệ thống: prompt hệ
         // thống là phần được cache giữa mọi request, và một đoạn RAG khác nhau mỗi lượt sẽ phá
         // cache đó mà không để lại dấu vết nào ngoài hoá đơn.
+        // Mốc ranh giới: mọi thứ trước đây là hội thoại ĐÃ CÓ; từ đây là lượt này. Các chốt chặn chỉ được
+        // coi phần trước mốc là nguồn — bản nháp bị trả lại cũng nằm trong transcript, và nó không được
+        // tự làm nguồn cho chính lời bịa của nó.
+        final int turnStart = transcript.size();
         transcript.add(new Exchange.UserSaid(SupportAgentPrompts.userMessageWithContext(userQuery, context)));
 
         // Bước 4 — vòng ReAct.
@@ -206,13 +252,20 @@ public class CustomerSupportAgentUseCase {
         // Sự kiện tra được trong lượt này, theo slug. Dùng để gắn đường dẫn mua vé vào câu trả lời —
         // xem SupportAgentPrompts.withTicketLinks.
         Map<String, EventRef> eventRefs = new LinkedHashMap<>();
+        // Thẻ hành động CUỐI CÙNG của lượt: mô hình gọi proposeBooking hai lần thì đề xuất sau đã thay
+        // đề xuất trước (1.2), và thẻ phải là của đề xuất còn sống.
+        ActionCard action = null;
         String answer = null;
         // Đếm vòng ĐÃ BẮT ĐẦU, ghi trong `finally`: lượt kết thúc sớm bằng tool điều khiển (return
         // giữa vòng) hay bằng ngoại lệ trước đây không được ghi, nên phân bố số vòng thiếu đúng những
         // lượt đắt nhất.
         int roundsStarted = 0;
+        // Một lượt sửa cho câu hỏng hình dạng (AnswerShapeGuard): ô trống, chữ Hán, sự kiện chưa tra.
+        // Lượt sửa được cộng thêm vào trần vòng — câu hỏng tới ở vòng cuối vẫn có cơ hội sửa.
+        int correctionsLeft = 1;
+        int maxRounds = properties.maxToolIterations();
         try {
-            for (int round = 0; round < properties.maxToolIterations() && answer == null; round++) {
+            for (int round = 0; round < maxRounds && answer == null; round++) {
                 roundsStarted++;
                 LlmProviderPort.LlmTurn turn = ask(transcript);
                 switch (turn) {
@@ -225,6 +278,33 @@ public class CustomerSupportAgentUseCase {
                         // như CHƯA có câu trả lời: vòng sau thử lại, hết vòng thì chuyển người thật.
                         // Gán chuỗi rỗng ở đây thì khách nhận một bong bóng trống, tệ hơn hẳn.
                         answer = cleaned == null || cleaned.isBlank() ? null : cleaned;
+                        if (answer != null) {
+                            AnswerShapeGuard.Verdict shape = AnswerShapeGuard.check(
+                                    answer,
+                                    userQuery,
+                                    allOutcomes,
+                                    transcript.subList(0, turnStart),
+                                    transcript.subList(turnStart, transcript.size()));
+                            if (shape instanceof AnswerShapeGuard.Rejected rejected) {
+                                // Không log nguyên câu: có thể chứa dữ liệu khách.
+                                log.warn(
+                                        "Câu trả lời hỏng hình dạng ở phiên {}: {} ({})",
+                                        sessionId,
+                                        rejected.reason(),
+                                        correctionsLeft > 0 ? "trả lại cho mô hình sửa" : "thay bằng câu an toàn");
+                                metrics.recordAnswerShapeRejected(
+                                        rejected.reason(), correctionsLeft > 0 ? "retried" : "replaced");
+                                if (correctionsLeft > 0) {
+                                    correctionsLeft--;
+                                    maxRounds++;
+                                    transcript.add(new Exchange.AssistantSaid(answer));
+                                    transcript.add(new Exchange.UserSaid(rejected.correction()));
+                                    answer = null;
+                                } else {
+                                    answer = SupportAgentPrompts.unverifiedAnswerMessage(rejected.reason());
+                                }
+                            }
+                        }
                     }
                     case LlmProviderPort.LlmTurn.ToolRequest request -> {
                         transcript.add(new Exchange.AssistantRequestedTools(request.calls(), request.providerEcho()));
@@ -246,8 +326,12 @@ public class CustomerSupportAgentUseCase {
                                 continue;
                             }
 
-                            ToolDispatcher.DispatchResult result = tools.dispatch(call);
+                            ToolDispatcher.DispatchResult result =
+                                    tools.dispatch(new TurnContext(sessionId, userId), call);
                             outcomes.add(result.outcome());
+                            if (result.action() != null) {
+                                action = result.action();
+                            }
                             // Gom sự kiện tra được, theo slug để không trùng khi mô hình gọi findEvents
                             // rồi getEventDetails trên cùng một sự kiện. LinkedHashMap giữ thứ tự tìm
                             // thấy — sự kiện khớp nhất đứng đầu, và đó là thứ tự khách nên thấy.
@@ -302,7 +386,26 @@ public class CustomerSupportAgentUseCase {
         // Thứ tự này quan trọng: câu trả lời bị chặn vì bịa thì nó đã được thay bằng câu "chưa thấy
         // sự kiện này", và gắn link vào đó là tự mâu thuẫn. Còn chốt chặn chỉ nổ khi KHÔNG tra được
         // sự kiện nào, nên lúc nó nổ thì cũng chẳng có đường dẫn nào để gắn.
-        String withLinks = SupportAgentPrompts.withTicketLinks(grounded, eventRefs.values());
+        // Chốt chặn thứ hai (1.9): số đơn phải có nguồn, "đã đặt" phải có đơn thật. Chạy TRƯỚC khi
+        // lưu — câu bị chặn không vào lịch sử, để lượt sau mô hình không đọc lại lời bịa như dữ liệu.
+        // Thẻ đề xuất của lượt (nếu có) giữ nguyên: thẻ là thật, chỉ lời là bịa.
+        String checked = grounded;
+        BookingClaimGuard.Verdict verdict =
+                BookingClaimGuard.check(grounded, allOutcomes, transcript.subList(0, turnStart));
+        if (verdict instanceof BookingClaimGuard.Blocked blocked) {
+            boolean proposedThisTurn = allOutcomes.stream()
+                    .anyMatch(o ->
+                            !o.failed() && o.payload() != null && o.payload().contains("\"proposed\":true"));
+            // Không log nguyên câu: có thể chứa dữ liệu khách, và lời bịa là nhiễu trong log.
+            log.warn(
+                    "Chặn câu trả lời khẳng định giao dịch không có đơn thật ở phiên {}: {}",
+                    sessionId,
+                    blocked.reason());
+            metrics.recordBookingClaimBlocked(blocked.reason());
+            checked = SupportAgentPrompts.noOrderYetMessage(proposedThisTurn);
+        }
+
+        String withLinks = SupportAgentPrompts.withTicketLinks(checked, eventRefs.values());
 
         // Bước 6 — lưu. Lưu câu hỏi GỐC, không lưu bản đã ghép ngữ cảnh RAG: ngữ cảnh là thứ dựng
         // lại được và khác nhau mỗi lượt, còn lưu nó nghĩa là lượt sau đọc lại ngữ cảnh cũ như thể
@@ -311,7 +414,7 @@ public class CustomerSupportAgentUseCase {
         // Một lệnh cho cả lượt, không phải hai: hỏng ở giữa để lại một câu hỏi không có câu trả
         // lời, và lượt sau mô hình đọc lại hội thoại ấy như thể khách đã bị bỏ qua.
         history.appendTurn(sessionId, userId, userQuery, ChatRole.ASSISTANT, withLinks);
-        return new AgentReply(sessionId, withLinks, List.copyOf(toolsUsed));
+        return new AgentReply(sessionId, withLinks, List.copyOf(toolsUsed), action);
     }
 
     /**
