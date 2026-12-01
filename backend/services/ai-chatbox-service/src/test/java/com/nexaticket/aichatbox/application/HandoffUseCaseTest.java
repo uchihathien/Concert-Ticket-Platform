@@ -199,15 +199,15 @@ class HandoffUseCaseTest {
             UUID session = sessionWith(customer, "chào bạn", "tôi muốn hoàn vé đơn này");
             history.append(session, customer, ChatRole.ASSISTANT, "Bạn cho mình mã đơn nhé");
 
-            // Epic 6 (R-09): khách chỉ nhận CustomerHandoffView; ý định/lý do kiểm ở phiếu lưu.
             HandoffViews.CustomerHandoffView view = handoffs.requestByCustomer(session, customer);
 
+            // View của khách không mang dữ liệu nội bộ (6.4) — kiểm trên phiếu.
             assertThat(view.status()).isEqualTo("WAITING");
-            Handoff stored = repository.openBySession(session).orElseThrow();
-            assertThat(stored.intent()).isEqualTo(SupportIntent.REFUND);
-            assertThat(stored.trigger()).isEqualTo(HandoffTrigger.CUSTOMER_REQUEST);
-            assertThat(stored.lastQuestion()).isEqualTo("tôi muốn hoàn vé đơn này");
-            assertThat(stored.reason()).isEqualTo("Khách bấm nút gặp nhân viên");
+            Handoff row = handoffs.openFor(session).orElseThrow();
+            assertThat(row.intent()).isEqualTo(SupportIntent.REFUND);
+            assertThat(row.trigger()).isEqualTo(HandoffTrigger.CUSTOMER_REQUEST);
+            assertThat(row.lastQuestion()).isEqualTo("tôi muốn hoàn vé đơn này");
+            assertThat(row.reason()).isEqualTo("Khách bấm nút gặp nhân viên");
         }
 
         @Test
@@ -218,9 +218,9 @@ class HandoffUseCaseTest {
 
             handoffs.requestByCustomer(session, customer);
 
-            Handoff stored = repository.openBySession(session).orElseThrow();
-            assertThat(stored.intent()).isEqualTo(SupportIntent.GENERAL);
-            assertThat(stored.lastQuestion()).isNull();
+            Handoff row = handoffs.openFor(session).orElseThrow();
+            assertThat(row.intent()).isEqualTo(SupportIntent.GENERAL);
+            assertThat(row.lastQuestion()).isNull();
         }
 
         @Test
@@ -242,11 +242,13 @@ class HandoffUseCaseTest {
         void bam_hai_lan() {
             UUID session = sessionWith(customer, "cho tôi hỏi");
 
-            HandoffViews.CustomerHandoffView first = handoffs.requestByCustomer(session, customer);
+            handoffs.requestByCustomer(session, customer);
+            UUID first = handoffs.openFor(session).orElseThrow().id();
             HandoffViews.CustomerHandoffView second = handoffs.requestByCustomer(session, customer);
 
-            assertThat(second).isEqualTo(first);
+            assertThat(handoffs.openFor(session).orElseThrow().id()).isEqualTo(first);
             assertThat(repository.queue(null, null, 50, 0)).hasSize(1);
+            assertThat(second.status()).isEqualTo("WAITING");
         }
     }
 

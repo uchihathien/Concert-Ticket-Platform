@@ -371,14 +371,17 @@ public class CheckinShifts {
         }
         Collection<UUID> staff = new LinkedHashSet<>(draft.staffIds());
         Set<UUID> assigned = assignments.find(gate.organizationId(), null).stream()
-                .filter(a -> a.eventId().equals(gate.eventId()))
+                // Gán cả sự kiện, hoặc gán đúng suất của ca: người chỉ được gán suất khác mà xếp vào đây
+                // thì tới lượt quét sẽ bị CheckinAccess từ chối ngay tại cổng.
+                .filter(a -> a.eventId().equals(gate.eventId())
+                        && (a.eventSessionId() == null || a.eventSessionId().equals(draft.eventSessionId())))
                 .map(CheckinAssignmentRepository.Assignment::userId)
                 .collect(Collectors.toSet());
         for (UUID userId : staff) {
             if (!assigned.contains(userId)) {
                 throw new ApiException(
                         TicketingErrorCode.SHIFT_INVALID,
-                        "Có nhân viên chưa được gán sự kiện này ở mục Nhân sự — gán trước rồi xếp ca");
+                        "Có nhân viên chưa được gán sự kiện hoặc suất này ở mục Phân công soát vé — gán trước rồi xếp ca");
             }
         }
     }

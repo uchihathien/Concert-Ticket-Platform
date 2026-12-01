@@ -12,6 +12,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.delete;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
@@ -54,6 +55,20 @@ class PlatformControllersTest extends RestSliceTestBase {
                 post("/v1/platform/organizations/{org}/members", org)
                         .contentType(MediaType.APPLICATION_JSON)
                         .content("{\"email\":\"a@example.com\",\"role\":\"ORG_ADMIN\"}"),
+                get("/v1/platform/organizations/{org}", org),
+                patch("/v1/platform/organizations/{org}", org)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"name\":\"Tên mới\"}"),
+                get("/v1/platform/organizations/{org}/members", org),
+                patch("/v1/platform/organizations/{org}/members/{user}", org, user)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"ORG_ADMIN\"}"),
+                delete("/v1/platform/organizations/{org}/members/{user}", org, user),
+                delete("/v1/platform/organizations/{org}/members/{user}/sessions", org, user),
+                post("/v1/platform/organizations/{org}/members/{user}/password-reset", org, user),
+                get("/v1/platform/organizations/{org}/invitations", org),
+                delete("/v1/platform/organizations/{org}/invitations/{invitation}", org, UUID.randomUUID()),
+                get("/v1/platform/organizations/{org}/audit-logs", org),
                 post("/v1/platform/organizations/{org}/suspend", org),
                 post("/v1/platform/organizations/{org}/activate", org),
                 post("/v1/platform/users/{user}/password-reset", user),
@@ -83,7 +98,47 @@ class PlatformControllersTest extends RestSliceTestBase {
                 sendPasswordReset,
                 revokeSessions,
                 userLifecycle,
+                manageMembers,
+                revokeInvitation,
+                organizationQueries,
                 auditQueries);
+    }
+
+    @Test
+    @DisplayName("chủ tổ chức cũng 403 ở route nền tảng của CHÍNH tổ chức mình")
+    void chu_to_chuc_khong_di_duong_nen_tang() throws Exception {
+        mvc.perform(get("/v1/platform/organizations/{org}", ORG.value()).header(AUTH, as(Role.ORG_OWNER, ORG)))
+                .andExpect(status().isForbidden());
+        verifyNoInteractions(organizationQueries);
+    }
+
+    @Test
+    @DisplayName("superadmin mở được chi tiết tổ chức qua route nền tảng; route tổ chức vẫn 404")
+    void superadmin_xem_chi_tiet_to_chuc() throws Exception {
+        when(organizationQueries.byId(ORG))
+                .thenReturn(new OrganizationView(org(ORG), "nha-hat-lon", "Nhà hát Lớn", "ACTIVE", List.of()));
+        when(organizationQueries.members(ORG)).thenReturn(List.of());
+        String token = asSuperAdmin();
+
+        mvc.perform(get("/v1/platform/organizations/{org}", ORG.value()).header(AUTH, token))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.name").value("Nhà hát Lớn"));
+        mvc.perform(get("/v1/platform/organizations/{org}/members", ORG.value()).header(AUTH, token))
+                .andExpect(status().isOk());
+        mvc.perform(get("/v1/organizations/{org}", ORG.value()).header(AUTH, token))
+                .andExpect(status().isNotFound());
+    }
+
+    @Test
+    @DisplayName("superadmin đổi vai trò qua route nền tảng: dùng đúng handler và đúng tổ chức")
+    void superadmin_doi_vai_tro() throws Exception {
+        UUID user = UUID.randomUUID();
+        mvc.perform(patch("/v1/platform/organizations/{org}/members/{user}", ORG.value(), user)
+                        .header(AUTH, asSuperAdmin())
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"role\":\"EVENT_MANAGER\"}"))
+                .andExpect(status().isOk());
+        verify(manageMembers).changeRole(ORG, UserId.of(user), Role.EVENT_MANAGER);
     }
 
     @Test

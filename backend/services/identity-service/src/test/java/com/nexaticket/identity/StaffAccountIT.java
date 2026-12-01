@@ -179,25 +179,40 @@ class StaffAccountIT extends PostgresTestBase {
         boolean down;
 
         @Override
-        public Map<UserId, List<UUID>> byOrganization(TenantId organizationId) {
-            Map<UserId, List<UUID>> result = new HashMap<>();
+        public Map<UserId, List<Assignment>> byOrganization(TenantId organizationId) {
+            Map<UserId, List<Assignment>> result = new HashMap<>();
             events.forEach((key, value) -> {
                 String[] parts = key.split("/");
                 if (parts[0].equals(organizationId.value().toString()) && !value.isEmpty()) {
-                    result.put(UserId.of(UUID.fromString(parts[1])), value);
+                    result.put(
+                            UserId.of(UUID.fromString(parts[1])),
+                            value.stream().map(FakeAssignments::of).toList());
                 }
             });
             return result;
         }
 
         @Override
-        public List<UUID> eventsOf(TenantId organizationId, UserId userId) {
-            return events.getOrDefault(organizationId.value() + "/" + userId.value(), List.of());
+        public List<Assignment> assignmentsOf(TenantId organizationId, UserId userId) {
+            return events.getOrDefault(organizationId.value() + "/" + userId.value(), List.of()).stream()
+                    .map(FakeAssignments::of)
+                    .toList();
         }
 
         @Override
-        public void replace(TenantId organizationId, UserId userId, Collection<UUID> eventIds, UserId assignedBy) {
-            events.put(organizationId.value() + "/" + userId.value(), List.copyOf(eventIds));
+        public void assign(TenantId organizationId, UserId userId, Collection<Target> targets, UserId assignedBy) {
+            events.put(
+                    organizationId.value() + "/" + userId.value(),
+                    targets.stream().map(Target::eventId).distinct().toList());
+        }
+
+        @Override
+        public void revokeActive(TenantId organizationId, UserId userId) {
+            events.remove(organizationId.value() + "/" + userId.value());
+        }
+
+        private static Assignment of(UUID eventId) {
+            return new Assignment(eventId, null, null, null, null, "UPCOMING");
         }
 
         @Override

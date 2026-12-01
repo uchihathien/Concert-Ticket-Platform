@@ -85,7 +85,17 @@ class ShiftIT extends TicketingTestBase {
         when(catalog.sessionsOfEvents(any()))
                 .thenReturn(Optional.of(
                         List.of(new CatalogPort.SessionSlot(sessionId, eventId, "Đêm nhạc", showtime, null))));
-        assignments.replace(organizationId, staff, List.of(eventId), owner);
+        when(catalog.eventSchedules(any()))
+                .thenReturn(java.util.Map.of(
+                        eventId,
+                        new CatalogPort.EventSchedule(
+                                eventId,
+                                organizationId,
+                                "Đêm nhạc",
+                                "Nhà hát",
+                                List.of(new com.nexaticket.ticketing.domain.model.AssignmentWindow.Session(
+                                        sessionId, showtime, null)))));
+        assignments.assign(organizationId, staff, List.of(new CheckinAssignments.Target(eventId, null)), owner);
     }
 
     @AfterEach
@@ -212,6 +222,31 @@ class ShiftIT extends TicketingTestBase {
         asOwner();
         assertThatThrownBy(() -> shifts.deleteGate(organizationId, used.gateId()))
                 .isInstanceOf(ApiException.class);
+    }
+
+    @Test
+    @DisplayName("Chỉ được gán suất khác thì không xếp được vào ca của suất này")
+    void khong_xep_ca_cho_nguoi_gan_suat_khac() {
+        UUID otherSession = UUID.randomUUID();
+        Instant showtime = Instant.now().plus(Duration.ofMinutes(30));
+        when(catalog.eventSchedules(any()))
+                .thenReturn(java.util.Map.of(
+                        eventId,
+                        new CatalogPort.EventSchedule(
+                                eventId,
+                                organizationId,
+                                "Đêm nhạc",
+                                "Nhà hát",
+                                List.of(
+                                        new com.nexaticket.ticketing.domain.model.AssignmentWindow.Session(
+                                                sessionId, showtime, null),
+                                        new com.nexaticket.ticketing.domain.model.AssignmentWindow.Session(
+                                                otherSession, showtime.plus(Duration.ofDays(1)), null)))));
+        assignments.assign(organizationId, staff, List.of(new CheckinAssignments.Target(eventId, otherSession)), owner);
+
+        assertThatThrownBy(() -> shiftFromNow(Duration.ofMinutes(-10), Duration.ofHours(3), staff))
+                .isInstanceOf(ApiException.class)
+                .hasMessageContaining("chưa được gán");
     }
 
     // --- dựng dữ liệu ---

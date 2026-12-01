@@ -46,8 +46,11 @@ public class LedgerQueries {
     }
 
     private long balance(AccountCode code, UUID organizationId) {
-        return ledger.balanceOf(ledger.organizationAccountId(code, organizationId))
-                .amountVnd();
+        // Chưa có tài khoản nghĩa là chưa có bút toán nào chạm tới nó: số dư là 0. Không tạo tài khoản
+        // khi đọc — lớp này chạy trong giao dịch chỉ đọc, và đọc thì không được ghi vào sổ cái.
+        return ledger.findOrganizationAccountId(code, organizationId)
+                .map(account -> ledger.balanceOf(account).amountVnd())
+                .orElse(0L);
     }
 
     public record TrialBalanceView(long totalDebitVnd, long totalCreditVnd, boolean balanced) {}
