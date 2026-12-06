@@ -280,11 +280,14 @@ public class JdbcCatalogQueries implements CatalogQueries {
                 FROM events e
                 JOIN venues v ON v.id = e.venue_id
                WHERE e.status = 'PUBLISHED'
-                 AND (CAST(? AS text) IS NULL OR e.title ILIKE '%' || CAST(? AS text) || '%')
+                 AND (CAST(? AS text) IS NULL
+                      OR regexp_replace({TITLE_FOLD}, '\\s+', ' ', 'g')
+                         LIKE '%' || CAST(? AS text) || '%')
                  AND (CAST(? AS text) IS NULL OR v.city    = CAST(? AS text))
                  AND (CAST(? AS text) IS NULL OR e.category = CAST(? AS text))
             )
-            """;
+            """
+                    .replace("{TITLE_FOLD}", VietnameseFold.sqlFold("e.title"));
 
     /**
      * Lọc theo suất kế tiếp và giá thấp nhất.
@@ -322,8 +325,9 @@ public class JdbcCatalogQueries implements CatalogQueries {
         Timestamp to = filter.to() == null ? null : Timestamp.from(filter.to());
 
         return new Object[] {
-            blankToNull(filter.query()),
-            blankToNull(filter.query()),
+            // Bỏ dấu câu tìm cùng một cách với tiêu đề trong SQL: "trinh" khớp "Trịnh".
+            VietnameseFold.fold(filter.query()),
+            VietnameseFold.fold(filter.query()),
             blankToNull(filter.city()),
             blankToNull(filter.city()),
             blankToNull(filter.category()),
