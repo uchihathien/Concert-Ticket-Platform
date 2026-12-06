@@ -67,15 +67,6 @@ final class DemoDataExtra {
                     "24 Tràng Tiền, Hoàn Kiếm, Hà Nội",
                     List.of(seated("A", "Khán phòng", 10, 16))),
             new VenueSpec(
-                    "cung-quan-ngua",
-                    "Cung Điền kinh trong nhà Quần Ngựa",
-                    "Hà Nội",
-                    "30 Văn Cao, Ba Đình, Hà Nội",
-                    List.of(
-                            standing("GA", "Sàn thi đấu (vé đứng)", 1500),
-                            seated("KA", "Khán đài A", 12, 24),
-                            seated("KB", "Khán đài B", 12, 24))),
-            new VenueSpec(
                     "nha-hat-trung-vuong",
                     "Nhà hát Trưng Vương",
                     "Đà Nẵng",
