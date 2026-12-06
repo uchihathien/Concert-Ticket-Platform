@@ -124,7 +124,6 @@ final class DemoPosterPhotos {
             Map.entry("chung-ket-giai-bong-ro", new Photo("photo-1434648957308-5e6a859697e8", "Fancy Crave")),
 
             // --- Hội thảo --------------------------------------------------------------------
-            Map.entry("hoi-thao-fintech-2026", new Photo("photo-1540575467063-178a50c2df87", "Headway")),
             Map.entry("workshop-nhiep-anh", new Photo("photo-1626125345510-4603468eedfb", "Terren Hurst")),
             Map.entry(
                     "dien-dan-khoi-nghiep-mien-trung",

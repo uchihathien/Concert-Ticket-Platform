@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: UNLICENSED
 package com.nexaticket.catalog.infrastructure.seed;
 
-import static com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.SeedStatus.CANCELLED;
 import static com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.SeedStatus.DRAFT;
 import static com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.SeedStatus.PUBLISHED;
 import static com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.SeedStatus.UNPUBLISHED;
@@ -219,26 +218,6 @@ final class DemoData {
                                     new PriceSpec("GA", "Vé đứng sàn trung tâm", 850_000),
                                     new PriceSpec("KA", "Khán đài A", 650_000),
                                     new PriceSpec("KB", "Khán đài B", 550_000))))),
-
-            // Đã huỷ: trạng thái cuối, không quay lại được. Biến khỏi trang công khai nhưng vẫn
-            // còn trong khu vực quản trị.
-            new EventSpec(
-                    "hoi-thao-fintech-2026",
-                    "Hội thảo Fintech Duyên hải 2026",
-                    "Đã huỷ do trùng lịch với sự kiện của thành phố.",
-                    "Hội thảo một ngày về thanh toán số cho doanh nghiệp vừa và nhỏ. Đã huỷ.",
-                    "hoi-thao",
-                    "cung-viet-tiep",
-                    poster("hoi-thao-fintech"),
-                    CANCELLED,
-                    List.of(new SessionSpec(
-                            42,
-                            8,
-                            420,
-                            50,
-                            List.of(
-                                    new PriceSpec("A", "Vé tham dự", 500_000),
-                                    new PriceSpec("B", "Vé sinh viên", 150_000))))),
 
             // Đã rút xuống: từng lên bán (nên Inventory ĐÃ có tồn kho) rồi tạm dừng. Khác "huỷ" ở
             // chỗ bán lại được.
