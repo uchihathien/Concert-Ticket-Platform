@@ -18,6 +18,7 @@ import com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.PriceSpec;
 import com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.SessionSpec;
 import com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.VenueSpec;
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * Nội dung của catalog mẫu.
@@ -73,7 +74,7 @@ final class DemoData {
     // kho sinh ra từ đây (rowCount × seatsPerRow dòng mỗi suất), nên một địa điểm khai 100×100 sẽ
     // dựng 10.000 chỗ và làm mọi thao tác thử tay chậm đi mà không thêm thông tin gì.
     // -----------------------------------------------------------------------
-    static final List<VenueSpec> VENUES = List.of(
+    private static final List<VenueSpec> CORE_VENUES = List.of(
             new VenueSpec(
                     "nha-hat-lon",
                     "Nhà hát Lớn Hà Nội",
@@ -189,7 +190,7 @@ final class DemoData {
     // -----------------------------------------------------------------------
     // Sự kiện
     // -----------------------------------------------------------------------
-    static final List<EventSpec> EVENTS = List.of(
+    private static final List<EventSpec> CORE_EVENTS = List.of(
 
             // --- Những sự kiện KHÔNG ở trạng thái đang bán bình thường ------------------------
             // Xếp lên đầu vì chúng nằm cuối trang công khai (hoặc không hiện), nên đọc file từ
@@ -1059,4 +1060,17 @@ final class DemoData {
                                     new PriceSpec("A", "Khán đài A", 260_000),
                                     new PriceSpec("B", "Khán đài B", 180_000),
                                     new PriceSpec("C", "Khán đài C", 120_000))))));
+
+    // -----------------------------------------------------------------------
+    // Danh sách dùng thật: nòng cốt + phần mở rộng ở {@link DemoDataExtra}.
+    //
+    // Phải khai SAU hai danh sách nòng cốt — khởi tạo static chạy theo thứ tự trong file.
+    // Sự kiện mở rộng đứng TRƯỚC: thứ tự dựng quyết định `published_at`, nên mấy sự kiện "đinh"
+    // của phần nòng cốt vẫn nằm đầu trang trên một database trống.
+    // -----------------------------------------------------------------------
+    static final List<VenueSpec> VENUES =
+            Stream.concat(CORE_VENUES.stream(), DemoDataExtra.VENUES.stream()).toList();
+
+    static final List<EventSpec> EVENTS =
+            Stream.concat(DemoDataExtra.EVENTS.stream(), CORE_EVENTS.stream()).toList();
 }
