@@ -22,6 +22,12 @@ public interface LedgerRepository {
     UUID organizationAccountId(AccountCode code, UUID organizationId);
 
     /**
+     * Tài khoản của một tổ chức nếu ĐÃ có; không bao giờ tạo. Dùng cho đường đọc, vốn chạy trong giao
+     * dịch chỉ đọc — {@link #organizationAccountId} có thể INSERT nên không gọi được ở đó.
+     */
+    Optional<UUID> findOrganizationAccountId(AccountCode code, UUID organizationId);
+
+    /**
      * Ghi bút toán.
      *
      * @throws DuplicateEntryException nếu {@code idempotencyKey} đã tồn tại

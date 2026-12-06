@@ -58,16 +58,9 @@ public class JdbcLedgerRepository implements LedgerRepository {
      */
     @Override
     public UUID organizationAccountId(AccountCode code, UUID organizationId) {
-        List<UUID> found = jdbc.query(
-                """
-                SELECT id FROM ledger_accounts
-                 WHERE code = ? AND owner_type = 'ORGANIZATION' AND owner_id = ?
-                """,
-                (rs, i) -> rs.getObject("id", UUID.class),
-                code.value(),
-                organizationId);
-        if (!found.isEmpty()) {
-            return found.get(0);
+        Optional<UUID> found = findOrganizationAccountId(code, organizationId);
+        if (found.isPresent()) {
+            return found.get();
         }
 
         return jdbc.queryForObject(
@@ -83,6 +76,21 @@ public class JdbcLedgerRepository implements LedgerRepository {
                 code.value(),
                 nameFor(code),
                 organizationId);
+    }
+
+    @Override
+    public Optional<UUID> findOrganizationAccountId(AccountCode code, UUID organizationId) {
+        return jdbc
+                .query(
+                        """
+                        SELECT id FROM ledger_accounts
+                         WHERE code = ? AND owner_type = 'ORGANIZATION' AND owner_id = ?
+                        """,
+                        (rs, i) -> rs.getObject("id", UUID.class),
+                        code.value(),
+                        organizationId)
+                .stream()
+                .findFirst();
     }
 
     private static String nameFor(AccountCode code) {
