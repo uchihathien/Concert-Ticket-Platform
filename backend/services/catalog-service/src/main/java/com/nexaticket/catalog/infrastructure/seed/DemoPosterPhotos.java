@@ -21,10 +21,16 @@ import java.util.Optional;
  *
  * <h2>Giấy phép</h2>
  *
- * <p>Toàn bộ ảnh ở đây thuộc <b>Unsplash License</b>: dùng được cho cả mục đích thương mại, không
- * cần xin phép, không buộc ghi nguồn — nhưng tên tác giả vẫn được ghi trong {@code credit} vì giấy
- * phép có khuyến khích, và vì một mã ảnh trần trụi thì sáu tháng sau không ai truy được nó đến từ
- * đâu.
+ * <p>Hai nguồn, cả hai đều dùng được cho mục đích thương mại mà không cần xin phép:
+ *
+ * <ul>
+ *   <li>Sự kiện nòng cốt ({@link DemoData}): ảnh <b>Unsplash License</b>, ghi bằng mã ảnh.
+ *   <li>Sự kiện mở rộng ({@link DemoDataExtra}): ảnh <b>CC0</b> của StockSnap, tìm qua Openverse
+ *       ({@code api.openverse.org}, lọc {@code license=cc0}), ghi bằng URL đầy đủ.
+ * </ul>
+ *
+ * <p>Không giấy phép nào buộc ghi nguồn, nhưng tên tác giả vẫn được ghi trong {@code credit} — một
+ * mã ảnh trần trụi thì sáu tháng sau không ai truy được nó đến từ đâu.
  *
  * <p><b>Cố ý KHÔNG lấy poster của nghệ sĩ hay của sự kiện có thật.</b> Những ảnh ấy có bản quyền,
  * và một đồ án đem chúng đi trình bày là mang theo rủi ro không cần thiết — trong khi ảnh sân khấu,
@@ -52,7 +58,8 @@ final class DemoPosterPhotos {
     /**
      * Một tấm ảnh.
      *
-     * @param id mã ảnh Unsplash, ví dụ {@code photo-1459749411175-04bf5292ceea}
+     * @param id mã ảnh Unsplash, ví dụ {@code photo-1459749411175-04bf5292ceea}, HOẶC địa chỉ
+     *     {@code https://} đầy đủ của một ảnh JPEG đã đúng cỡ (nguồn CC0)
      * @param credit tên tác giả, để truy nguồn về sau
      */
     record Photo(String id, String credit) {
@@ -66,6 +73,9 @@ final class DemoPosterPhotos {
          * 3,8 MB để rồi bỏ đi gần hết.
          */
         URI url() {
+            if (id.startsWith("https://")) {
+                return URI.create(id);
+            }
             return URI.create("https://images.unsplash.com/%s?w=1200&h=675&fit=crop&q=75&fm=jpg".formatted(id));
         }
     }
@@ -114,14 +124,150 @@ final class DemoPosterPhotos {
             Map.entry("chung-ket-giai-bong-ro", new Photo("photo-1434648957308-5e6a859697e8", "Fancy Crave")),
 
             // --- Hội thảo --------------------------------------------------------------------
-            Map.entry("hoi-thao-fintech-2026", new Photo("photo-1540575467063-178a50c2df87", "Headway")),
             Map.entry("workshop-nhiep-anh", new Photo("photo-1626125345510-4603468eedfb", "Terren Hurst")),
             Map.entry(
                     "dien-dan-khoi-nghiep-mien-trung",
                     new Photo("photo-1587825140708-dfaf72ae4b04", "Alexandre Pellaes")),
             Map.entry("hoi-thao-cong-nghe", new Photo("photo-1475721027785-f74eccf877e2", "Kane Reinholdtsen")),
             Map.entry("hoi-thao-ai-doanh-nghiep", new Photo("photo-1594122230689-45899d9e6f69", "Wan San Yip")),
-            Map.entry("hoi-thao-cong-nghe-am-thanh", new Photo("photo-1582192730841-2a682d7375f9", "Product School")));
+            Map.entry("hoi-thao-cong-nghe-am-thanh", new Photo("photo-1582192730841-2a682d7375f9", "Product School")),
+
+            // --- Sự kiện mở rộng (DemoDataExtra): ảnh CC0 của StockSnap ------------------------
+            Map.entry(
+                    "dem-dong-sai-gon-live-concert",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/IUJP9OI22I.jpg", "Anthony Delanoix")),
+            Map.entry(
+                    "ha-noi-winter-music-festival",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/FYXAZHCHGM.jpg", "donterase")),
+            Map.entry(
+                    "acoustic-night-tinh-ca-khong-ten",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/HP2GGWWPIN.jpg", "Negative Space")),
+            Map.entry(
+                    "dem-nen-tinh-khuc-trinh-cong-son",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/H8UBNZ7GK1.jpg", "Trinity Kubassek")),
+            Map.entry(
+                    "piano-concert-giai-dieu-hoat-hinh",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/Q4PMYILN33.jpg", "Olu Eletu")),
+            Map.entry(
+                    "ha-noi-indie-showcase-vol-7",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/CJIKPS1FVB.jpg", "Max D")),
+            Map.entry(
+                    "saigon-rap-night-underground-rising",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/4SRA1ZTKGU.jpg", "Alex Wong")),
+            Map.entry(
+                    "da-nang-summer-beach-festival",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/5FGWJW4Z5D.jpg", "Nainoa Shizuru")),
+            Map.entry(
+                    "hoa-nhac-jazz-swing-nha-hat-lon",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/N06ELOLAT9.jpg", "Vidsplay")),
+            Map.entry(
+                    "hoa-nhac-chao-nam-moi",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/ULXETLYBDM.jpg", "Ylanite Koppens")),
+            Map.entry(
+                    "mini-concert-ve-nha",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/4LZRZTD1MC.jpg", "John Price")),
+            Map.entry(
+                    "bolero-chuyen-tinh-mua-mua-hai-phong",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/GUXYNBTQ4Y.jpg", "Tim Savage")),
+            Map.entry(
+                    "live-concert-10-nam-mot-hanh-trinh",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/F66MXRQS1K.jpg", "Austin Neill")),
+            Map.entry(
+                    "acoustic-rooftop-song-han",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/X61WN91SJ7.jpg", "Wilfred Iven")),
+            Map.entry(
+                    "workshop-chatbot-ai-llm-rag",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/0KAT80KW5F.jpg", "Matthew Henry")),
+            Map.entry(
+                    "tech-talk-kien-truc-microservices",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/AWXC4NOFZN.jpg", "One Idea LLC")),
+            Map.entry(
+                    "workshop-ui-ux-figma",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/BUX1AZWHVI.jpg", "Messala Ciulla")),
+            Map.entry(
+                    "data-analytics-bootcamp-python-power-bi",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/U4TACBBYTL.jpg", "Altered Reality")),
+            Map.entry(
+                    "cloud-devops-summit-ha-noi",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/1CA9B8B930.jpg", "Daria Nepriakhina")),
+            Map.entry(
+                    "ai-summit-ai-tao-sinh-doanh-nghiep",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/7YVISD8ADQ.jpg", "Photo Mix")),
+            Map.entry(
+                    "workshop-prompt-engineering-van-phong",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/RRJH1KMRMW.jpg", "Direct Media")),
+            Map.entry(
+                    "mobile-dev-day-flutter-react-native",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/FYBWKNX0L2.jpg", "Toni Hukkanen")),
+            Map.entry(
+                    "workshop-an-ninh-mang-ctf",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/PN7RVGLUUD.jpg", "HD Wallpapers")),
+            Map.entry(
+                    "startup-pitching-night-da-nang",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/VQXYE2ZEHC.jpg", "Startup Stock Photos")),
+            Map.entry(
+                    "saigon-riverside-night-run",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/YYH82Y0CS7.jpg", "Austris Augusts")),
+            Map.entry(
+                    "hanoi-lakeside-marathon",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/9F84030A1E.jpg", "Skitter Photo")),
+            Map.entry(
+                    "da-nang-coastal-half-marathon",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/AMXMQQWNQJ.jpg", "Ken Cooper")),
+            Map.entry(
+                    "color-fun-run-phu-my-hung",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/GQ3TV02RS6.jpg", "Maxime Bhm")),
+            Map.entry(
+                    "ba-vi-jungle-trail",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/9XDH29XSFK.jpg", "Sebastian Unrau")),
+            Map.entry(
+                    "ho-tay-sunrise-run",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/0EEC17A076.jpg", "Dave Meier")),
+            Map.entry(
+                    "run-for-kids-chay-gay-quy-hoc-bong",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/8T9Y244TK8.jpg", "Jordan Whitt")),
+            Map.entry(
+                    "da-nang-dragon-bridge-night-run",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/02A196D1B8.jpg", "Dave Meier")),
+            Map.entry(
+                    "open-mic-comedy-thu-nam",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/IX7PKCRKDK.jpg", "Francisco Moreno")),
+            Map.entry(
+                    "improv-show-khong-kich-ban",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/VHI2O3X89E.jpg", "Lan Lanister")),
+            Map.entry(
+                    "kich-kinh-di-ngoi-nha-bi-an",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/CAFBCCFF6D.jpg", "Hide Obara")),
+            Map.entry(
+                    "hai-kich-me-chong-nang-dau",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/7TO5UMVM58.jpg", "Felix Mooneeram")),
+            Map.entry(
+                    "kich-thieu-nhi-nang-tien-ca",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/V39Y0V1IZA.jpg", "Diana Feil")),
+            Map.entry(
+                    "cuoi-xuyen-viet-da-nang",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/NBP6GJVR0M.jpg", "Yvette de Wit")),
+            Map.entry(
+                    "hai-kich-tet-chuyen-nha-ba-hai",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/GEACNW7J1L.jpg", "John-Mark Kuznietsov")),
+            Map.entry(
+                    "da-lat-highland-music-festival",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/PJ3XCKIFKU.jpg", "Redd Angelo")),
+            Map.entry(
+                    "hackathon-24h-ai-for-good",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/NT1Q3GZVFI.jpg", "Christina Morillo")),
+            Map.entry(
+                    "stand-up-comedy-chuyen-nguoi-di-lam",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/IQVHQYS3GL.jpg", "Maciej Korsan")),
+            Map.entry(
+                    "hai-doc-thoai-song-mot-minh-o-ha-noi",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/SYFRQ71FS5.jpg", "Maelle Ramsay")),
+            Map.entry(
+                    "kich-kinh-dien-hamlet",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/77AEAB7H81.jpg", "zachrie friesen")),
+            Map.entry(
+                    "kich-duong-dai-nhung-nguoi-o-lai",
+                    new Photo("https://cdn.stocksnap.io/img-thumbs/960w/9YNG14PQJO.jpg", "Joe Watts")));
 
     /**
      * Ảnh của một sự kiện mẫu.

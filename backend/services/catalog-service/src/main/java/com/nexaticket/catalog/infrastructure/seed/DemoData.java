@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: UNLICENSED
 package com.nexaticket.catalog.infrastructure.seed;
 
-import static com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.SeedStatus.CANCELLED;
 import static com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.SeedStatus.DRAFT;
 import static com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.SeedStatus.PUBLISHED;
 import static com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.SeedStatus.UNPUBLISHED;
@@ -18,6 +17,7 @@ import com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.PriceSpec;
 import com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.SessionSpec;
 import com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.VenueSpec;
 import java.util.List;
+import java.util.stream.Stream;
 
 /**
  * Nội dung của catalog mẫu.
@@ -73,7 +73,7 @@ final class DemoData {
     // kho sinh ra từ đây (rowCount × seatsPerRow dòng mỗi suất), nên một địa điểm khai 100×100 sẽ
     // dựng 10.000 chỗ và làm mọi thao tác thử tay chậm đi mà không thêm thông tin gì.
     // -----------------------------------------------------------------------
-    static final List<VenueSpec> VENUES = List.of(
+    private static final List<VenueSpec> CORE_VENUES = List.of(
             new VenueSpec(
                     "nha-hat-lon",
                     "Nhà hát Lớn Hà Nội",
@@ -189,7 +189,7 @@ final class DemoData {
     // -----------------------------------------------------------------------
     // Sự kiện
     // -----------------------------------------------------------------------
-    static final List<EventSpec> EVENTS = List.of(
+    private static final List<EventSpec> CORE_EVENTS = List.of(
 
             // --- Những sự kiện KHÔNG ở trạng thái đang bán bình thường ------------------------
             // Xếp lên đầu vì chúng nằm cuối trang công khai (hoặc không hiện), nên đọc file từ
@@ -218,26 +218,6 @@ final class DemoData {
                                     new PriceSpec("GA", "Vé đứng sàn trung tâm", 850_000),
                                     new PriceSpec("KA", "Khán đài A", 650_000),
                                     new PriceSpec("KB", "Khán đài B", 550_000))))),
-
-            // Đã huỷ: trạng thái cuối, không quay lại được. Biến khỏi trang công khai nhưng vẫn
-            // còn trong khu vực quản trị.
-            new EventSpec(
-                    "hoi-thao-fintech-2026",
-                    "Hội thảo Fintech Duyên hải 2026",
-                    "Đã huỷ do trùng lịch với sự kiện của thành phố.",
-                    "Hội thảo một ngày về thanh toán số cho doanh nghiệp vừa và nhỏ. Đã huỷ.",
-                    "hoi-thao",
-                    "cung-viet-tiep",
-                    poster("hoi-thao-fintech"),
-                    CANCELLED,
-                    List.of(new SessionSpec(
-                            42,
-                            8,
-                            420,
-                            50,
-                            List.of(
-                                    new PriceSpec("A", "Vé tham dự", 500_000),
-                                    new PriceSpec("B", "Vé sinh viên", 150_000))))),
 
             // Đã rút xuống: từng lên bán (nên Inventory ĐÃ có tồn kho) rồi tạm dừng. Khác "huỷ" ở
             // chỗ bán lại được.
@@ -1059,4 +1039,17 @@ final class DemoData {
                                     new PriceSpec("A", "Khán đài A", 260_000),
                                     new PriceSpec("B", "Khán đài B", 180_000),
                                     new PriceSpec("C", "Khán đài C", 120_000))))));
+
+    // -----------------------------------------------------------------------
+    // Danh sách dùng thật: nòng cốt + phần mở rộng ở {@link DemoDataExtra}.
+    //
+    // Phải khai SAU hai danh sách nòng cốt — khởi tạo static chạy theo thứ tự trong file.
+    // Sự kiện mở rộng đứng TRƯỚC: thứ tự dựng quyết định `published_at`, nên mấy sự kiện "đinh"
+    // của phần nòng cốt vẫn nằm đầu trang trên một database trống.
+    // -----------------------------------------------------------------------
+    static final List<VenueSpec> VENUES =
+            Stream.concat(CORE_VENUES.stream(), DemoDataExtra.VENUES.stream()).toList();
+
+    static final List<EventSpec> EVENTS =
+            Stream.concat(DemoDataExtra.EVENTS.stream(), CORE_EVENTS.stream()).toList();
 }

@@ -8,8 +8,10 @@ import com.nexaticket.platform.security.tenant.TenantScope;
 import com.nexaticket.platform.web.error.ApiException;
 import com.nexaticket.ticketing.domain.port.CatalogPort;
 import com.nexaticket.ticketing.domain.port.CheckinAssignmentRepository;
+import com.nexaticket.ticketing.domain.port.CheckinAssignmentRepository.Assignment;
 import java.time.Clock;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -23,9 +25,13 @@ import org.springframework.stereotype.Component;
  * <ul>
  *   <li>Người quản lý được sự kiện của tổ chức ({@link Permission#CATALOG_MANAGE} — chủ tổ chức,
  *       quản trị, quản lý sự kiện): soát mọi sự kiện <b>của tổ chức mình</b>, không cần được gán.
- *   <li>Người chỉ có {@link Permission#CHECKIN_SCAN} (nhân viên soát vé): chỉ những sự kiện ban tổ
- *       chức đã gán cho họ.
+ *   <li>Người chỉ có {@link Permission#CHECKIN_SCAN} (thành viên vai Staff): chỉ những sự kiện hoặc
+ *       suất ban tổ chức đã gán cho họ, và chỉ khi phân công <b>còn hiệu lực</b> — suất cuối trong
+ *       phạm vi được gán chưa kết thúc quá 6 giờ.
  * </ul>
+ *
+ * <p>Hết hạn không cần job nào khoá tài khoản: hạn được so ngay ở đây. Người đó vẫn là thành viên
+ * Staff của tổ chức để lần sau ban tổ chức gán tiếp.
  *
  * <p>"Của tổ chức mình" không kiểm ở đây mà ở {@code CheckInHandler}: vé phải thuộc tổ chức trên
  * đường dẫn, nên người của tổ chức khác không soát được dù lọt qua bước này.
@@ -67,11 +73,13 @@ public class CheckinAccess {
      *     phải lúc gửi lên
      */
     public ScannerScope requireScannerOnShift(TenantId organizationId, UUID eventSessionId, Instant at) {
-        TenantScope scope = requireScanner(organizationId, eventSessionId);
+        Instant when = at != null ? at : clock.instant();
+        // Hạn phân công cũng xét tại lúc quét: lượt quét hợp lệ gửi lên muộn không được bị từ chối
+        // chỉ vì phân công đã hết hạn trong lúc máy chưa có mạng.
+        TenantScope scope = requireScannerAt(organizationId, eventSessionId, when);
         if (TenantContext.has(Permission.CATALOG_MANAGE, organizationId)) {
             return new ScannerScope(scope, null);
         }
-        Instant when = at != null ? at : clock.instant();
         // Lượt quét đã xảy ra (offline): tìm ca bao trùm thời điểm quét, kể cả khi ca đã đóng.
         var covering = at != null
                 ? shifts.shiftCovering(organizationId.value(), scope.userId().value(), eventSessionId, when)
@@ -89,12 +97,26 @@ public class CheckinAccess {
 
     /** Đòi quyền soát vé cho suất này; trả về phạm vi của người gọi. */
     public TenantScope requireScanner(TenantId organizationId, UUID eventSessionId) {
+        return requireScannerAt(organizationId, eventSessionId, clock.instant());
+    }
+
+    /**
+     * Cửa vào của một LÔ đồng bộ offline: phải có quyền soát vé và đã được gán suất này, nhưng không
+     * xét hạn phân công. Hạn và ca trực được kiểm cho từng lượt, tại thời điểm quét của lượt đó, bằng
+     * {@link #requireScannerOnShift}.
+     */
+    public void requireScannerForSync(TenantId organizationId, UUID eventSessionId) {
+        requireScannerAt(organizationId, eventSessionId, null);
+    }
+
+    private TenantScope requireScannerAt(TenantId organizationId, UUID eventSessionId, Instant at) {
         TenantScope scope = TenantContext.requirePermission(Permission.CHECKIN_SCAN, organizationId);
         requireAssigned(
                 TenantContext.has(Permission.CATALOG_MANAGE, organizationId),
                 organizationId.value(),
                 scope.userId().value(),
-                eventSessionId);
+                eventSessionId,
+                at);
         return scope;
     }
 
@@ -103,6 +125,12 @@ public class CheckinAccess {
      *     luật này kiểm được mà không cần dựng cả ngữ cảnh đăng nhập
      */
     public void requireAssigned(boolean managesOrganization, UUID organizationId, UUID userId, UUID eventSessionId) {
+        requireAssigned(managesOrganization, organizationId, userId, eventSessionId, clock.instant());
+    }
+
+    /** @param at thời điểm xét hạn phân công; {@code null} là chỉ kiểm đã được gán, không xét hạn */
+    void requireAssigned(
+            boolean managesOrganization, UUID organizationId, UUID userId, UUID eventSessionId, Instant at) {
         if (managesOrganization) {
             return;
         }
@@ -111,11 +139,41 @@ public class CheckinAccess {
         // chính câu trả lời "người này có được phép không".
         UUID eventId = catalog.sessionInfo(eventSessionId)
                 .map(CatalogPort.SessionInfo::eventId)
-                .orElseThrow(() -> new ApiException(
-                        TicketingErrorCode.NOT_YOUR_EVENT,
-                        "Chưa xác minh được quyền soát vé cho suất này. Thử lại sau ít phút."));
-        if (!assignments.isAssigned(organizationId, userId, eventId)) {
-            throw new ApiException(TicketingErrorCode.NOT_YOUR_EVENT, "Bạn chưa được gán soát vé cho sự kiện này.");
+                .orElseThrow(CheckinAccess::unverified);
+
+        List<Assignment> covering = assignments.forUserEvent(organizationId, userId, eventId).stream()
+                .filter(row ->
+                        row.eventSessionId() == null || row.eventSessionId().equals(eventSessionId))
+                .toList();
+        if (covering.isEmpty()) {
+            throw new ApiException(TicketingErrorCode.NOT_YOUR_EVENT, "Bạn chưa được gán soát vé cho suất này.");
         }
+
+        if (at == null) {
+            return;
+        }
+
+        CatalogPort.EventSchedule schedule;
+        try {
+            schedule = catalog.eventSchedules(List.of(eventId)).get(eventId);
+        } catch (CatalogPort.CatalogUnavailableException e) {
+            throw unverified();
+        }
+        if (schedule == null) {
+            throw unverified();
+        }
+        boolean active = covering.stream()
+                .anyMatch(row -> CheckinAssignments.window(row, schedule).activeAt(at));
+        if (!active) {
+            throw new ApiException(
+                    TicketingErrorCode.CHECKIN_ASSIGNMENT_EXPIRED,
+                    "Phân công soát vé cho sự kiện này đã hết hạn. Liên hệ ban tổ chức nếu cần gán lại.");
+        }
+    }
+
+    private static ApiException unverified() {
+        return new ApiException(
+                TicketingErrorCode.NOT_YOUR_EVENT,
+                "Chưa xác minh được quyền soát vé cho suất này. Thử lại sau ít phút.");
     }
 }

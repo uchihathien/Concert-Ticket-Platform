@@ -27,7 +27,9 @@ public final class SupportAgentTools {
     public static final String FIND_EVENTS = "findEvents";
     public static final String GET_EVENT_DETAILS = "getEventDetails";
     public static final String GET_CUSTOMER_PROFILE_AND_HISTORY = "getCustomerProfileAndHistory";
-    public static final String INITIATE_TICKET_BOOKING = "initiateTicketBooking";
+    public static final String PROPOSE_BOOKING = "proposeBooking";
+    public static final String REMEMBER_CUSTOMER_PREFERENCES = "rememberCustomerPreferences";
+    public static final String FORGET_CUSTOMER_PREFERENCES = "forgetCustomerPreferences";
 
     /**
      * Tool <b>điều khiển</b>, không phải tool dữ liệu.
@@ -78,7 +80,7 @@ public final class SupportAgentTools {
                     Tra chi tiết MỘT sự kiện theo slug: địa chỉ đầy đủ của địa điểm, từng suất diễn kèm \
                     sessionId, giá của từng hạng vé kèm zoneCode, hạn bán vé. Chỉ gọi sau khi đã có slug \
                     từ findEvents — đừng tự dựng slug từ tên sự kiện. sessionId và zoneCode ở đây là \
-                    thứ initiateTicketBooking cần.""",
+                    thứ proposeBooking cần.""",
                     List.of(ToolSpec.Param.requiredString(
                             "slug", "Mã slug lấy từ kết quả findEvents, ví dụ dem-nhac-trinh"))),
             new ToolSpec(
@@ -107,22 +109,52 @@ public final class SupportAgentTools {
                     được câu hỏi và khách đang nói về một sự kiện cụ thể có mã UUID.""",
                     List.of(ToolSpec.Param.requiredString("eventId", "Mã sự kiện dạng UUID"))),
             new ToolSpec(
-                    INITIATE_TICKET_BOOKING,
+                    PROPOSE_BOOKING,
                     """
-                    Giữ chỗ và tạo đơn hàng cho khách: hệ thống giữ chỗ trong 10 phút rồi lập đơn với \
-                    hạn thanh toán 15 phút, trả về số đơn, tổng tiền và đường dẫn thanh toán. CHỈ gọi \
-                    sau khi khách đã XÁC NHẬN rõ ràng ba thứ: sự kiện nào, suất nào, hạng vé nào và mấy \
-                    vé — nhắc lại cho khách và chờ họ đồng ý trước. Đừng gọi khi khách mới hỏi giá hay \
-                    "còn vé không". sessionId và zoneCode lấy từ getEventDetails, đừng tự dựng. Hệ thống \
-                    tự chọn chỗ tốt nhất trong khu; khách muốn tự chọn ghế thì mời họ vào trang sự kiện.""",
+                    Lập ĐỀ XUẤT đặt vé để khách xem lại và bấm Xác nhận trên thẻ. Tool KHÔNG giữ chỗ, \
+                    KHÔNG tạo đơn — chỉ ghi lại sự kiện, suất, hạng vé, số vé và tổng tiền, hiệu lực 10 \
+                    phút. Gọi khi khách đã nói muốn đặt, nói hạng vé nào và mấy vé. Chỉ cần slug, tên hạng \
+                    vé khách nói (ticketType) và số vé — tool tự tra suất và mã khu; sự kiện nhiều suất \
+                    hay hạng vé không khớp thì tool trả danh sách để bạn hỏi khách. KHÔNG BAO GIỜ hỏi khách \
+                    mã sessionId hay zoneCode. Đừng gọi khi khách mới hỏi giá. Sau khi gọi thành công, nói \
+                    khách bấm Đồng ý trên thẻ — ĐỪNG nói là đã đặt hay đã giữ chỗ.""",
                     List.of(
                             ToolSpec.Param.requiredString("slug", "Mã slug của sự kiện, từ findEvents"),
-                            ToolSpec.Param.requiredString(
-                                    "sessionId", "Mã suất diễn dạng UUID, lấy từ trường sessionId của getEventDetails"),
-                            ToolSpec.Param.requiredString(
-                                    "zoneCode",
-                                    "Mã khu của hạng vé khách chọn, lấy từ trường zoneCode của getEventDetails"),
+                            ToolSpec.Param.optionalString(
+                                    "ticketType", "Tên hạng vé đúng như khách nói, ví dụ \"Cự ly 5km\", \"VIP\""),
+                            ToolSpec.Param.optionalString(
+                                    "sessionId",
+                                    "Mã suất diễn UUID từ getEventDetails — bỏ trống nếu sự kiện chỉ có một suất"),
+                            ToolSpec.Param.optionalString(
+                                    "zoneCode", "Mã khu từ getEventDetails, nếu đã có; không thì dùng ticketType"),
                             new ToolSpec.Param("quantity", "integer", "Số vé, từ 1 đến 6", true))),
+            new ToolSpec(
+                    REMEMBER_CUSTOMER_PREFERENCES,
+                    """
+                    Ghi nhớ sở thích mua vé mà khách TỰ NÓI ra: nhóm sự kiện thích, thành phố hay đi xem, \
+                    giá tối đa cho một vé, hoặc một ghi chú ngắn (ví dụ "thích ngồi gần sân khấu"). Lần \
+                    sau trợ lý đọc lại qua getCustomerProfileAndHistory để gợi ý đúng hơn. Chỉ gọi khi khách \
+                    vừa nói ra điều đó — ĐỪNG tự suy, ĐỪNG ghi số điện thoại, email hay thông tin cá nhân \
+                    khác. Điền trường nào khách nói, bỏ trống trường còn lại.""",
+                    List.of(
+                            ToolSpec.Param.optionalString(
+                                    "categories",
+                                    "Nhóm sự kiện, cách nhau bằng dấu phẩy. Chỉ dùng: nhac-song, san-khau, "
+                                            + "the-thao, hoi-thao"),
+                            ToolSpec.Param.optionalString("city", "Một thành phố khách nói, ví dụ \"Đà Nẵng\""),
+                            new ToolSpec.Param(
+                                    "maxBudgetVnd",
+                                    "integer",
+                                    "Giá tối đa cho MỘT vé, đơn vị đồng, ví dụ 500000 khi khách nói \"tầm 500 nghìn\"",
+                                    false),
+                            ToolSpec.Param.optionalString(
+                                    "note", "Một câu ngắn bằng lời khách, không chứa thông tin liên lạc"))),
+            new ToolSpec(
+                    FORGET_CUSTOMER_PREFERENCES,
+                    """
+                    Xoá toàn bộ sở thích đã ghi nhớ của khách. Gọi khi khách bảo quên đi, xoá sở thích, \
+                    hoặc không muốn trợ lý nhớ gì về họ. Sau khi gọi, xác nhận với khách là đã xoá.""",
+                    List.of()),
             new ToolSpec(
                     REQUEST_TICKET_REFUND,
                     """

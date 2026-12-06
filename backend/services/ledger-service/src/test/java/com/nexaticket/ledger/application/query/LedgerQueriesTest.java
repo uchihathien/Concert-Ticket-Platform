@@ -48,12 +48,14 @@ class LedgerQueriesTest {
         UUID available = UUID.randomUUID();
         UUID reserve = UUID.randomUUID();
         UUID transit = UUID.randomUUID();
-        when(ledger.organizationAccountId(AccountCode.ORGANIZER_PAYABLE_HELD, org))
-                .thenReturn(held);
-        when(ledger.organizationAccountId(AccountCode.ORGANIZER_PAYABLE_AVAILABLE, org))
-                .thenReturn(available);
-        when(ledger.organizationAccountId(AccountCode.REFUND_RESERVE, org)).thenReturn(reserve);
-        when(ledger.organizationAccountId(AccountCode.PAYOUT_IN_TRANSIT, org)).thenReturn(transit);
+        when(ledger.findOrganizationAccountId(AccountCode.ORGANIZER_PAYABLE_HELD, org))
+                .thenReturn(java.util.Optional.of(held));
+        when(ledger.findOrganizationAccountId(AccountCode.ORGANIZER_PAYABLE_AVAILABLE, org))
+                .thenReturn(java.util.Optional.of(available));
+        when(ledger.findOrganizationAccountId(AccountCode.REFUND_RESERVE, org))
+                .thenReturn(java.util.Optional.of(reserve));
+        when(ledger.findOrganizationAccountId(AccountCode.PAYOUT_IN_TRANSIT, org))
+                .thenReturn(java.util.Optional.of(transit));
         // Bốn số khác nhau để một lần tráo tài khoản lộ ra ngay.
         when(ledger.balanceOf(held)).thenReturn(Money.ofVnd(1));
         when(ledger.balanceOf(available)).thenReturn(Money.ofVnd(20));

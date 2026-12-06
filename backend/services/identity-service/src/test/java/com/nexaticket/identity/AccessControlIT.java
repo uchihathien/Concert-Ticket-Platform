@@ -3,6 +3,7 @@ package com.nexaticket.identity;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -224,6 +225,35 @@ class AccessControlIT extends PostgresTestBase {
     }
 
     // --- Nền tảng cấp thành viên -------------------------------------------
+
+    @Test
+    @DisplayName("superadmin ngoài tổ chức: xem và đổi tên qua route nền tảng, vết nằm đúng nhật ký tổ chức")
+    void nen_tang_doi_ten_va_ghi_vet() throws Exception {
+        jdbc.update("DELETE FROM organization_members WHERE user_id = ?", ownerId);
+        jdbc.update("UPDATE organization_members SET role = 'ORG_OWNER' WHERE user_id = ?", managerId);
+        makeSuperAdmin(ownerId);
+        actAsOwner();
+
+        assertThat(status(get("/v1/organizations/" + organizationId))).isEqualTo(404);
+        assertThat(status(get("/v1/platform/organizations/" + organizationId))).isEqualTo(200);
+        assertThat(status(get("/v1/platform/organizations/" + organizationId + "/members")))
+                .isEqualTo(200);
+        assertThat(status(patch("/v1/platform/organizations/" + organizationId)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content(json.writeValueAsString(Map.of("name", "Ten moi")))))
+                .isEqualTo(200);
+
+        assertThat(jdbc.queryForObject(
+                        "SELECT count(*) FROM audit_logs WHERE organization_id = ? AND actor_user_id = ?",
+                        Integer.class,
+                        organizationId,
+                        ownerId))
+                .isPositive();
+        assertThat(perform(get("/v1/platform/organizations/" + organizationId + "/audit-logs"))
+                        .getResponse()
+                        .getContentAsString())
+                .contains("Ten moi");
+    }
 
     @Test
     @DisplayName("superadmin cấp thẳng ORG_ADMIN cho người đã từng đăng nhập")

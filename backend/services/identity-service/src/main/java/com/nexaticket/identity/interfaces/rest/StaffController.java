@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: UNLICENSED
 package com.nexaticket.identity.interfaces.rest;
 
+import com.nexaticket.identity.application.IdentityErrorCode;
+import com.nexaticket.identity.application.command.CheckinAssignmentHandler;
 import com.nexaticket.identity.application.command.StaffAccountHandler;
 import com.nexaticket.identity.application.command.StaffInvitationHandler;
 import com.nexaticket.identity.application.query.StaffQueries;
@@ -8,13 +10,16 @@ import com.nexaticket.kernel.access.Permission;
 import com.nexaticket.kernel.id.TenantId;
 import com.nexaticket.kernel.id.UserId;
 import com.nexaticket.platform.security.annotation.RequiresPermission;
+import com.nexaticket.platform.web.error.ApiException;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.AssertTrue;
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
@@ -29,25 +34,32 @@ import org.springframework.web.bind.annotation.ResponseStatus;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
- * Mục Nhân sự: ban tổ chức cấp tài khoản (hoặc mời) nhân viên soát vé và gán họ vào sự kiện.
+ * Mục Phân công soát vé: ban tổ chức gán sự kiện (hoặc suất) cho thành viên có vai Staff.
  *
- * <p>Hai cách có nhân viên: {@code POST /accounts} cấp tài khoản tên đăng nhập + PIN (mặc định trên
- * web), và {@code POST /} mời bằng email (luồng cũ, giữ để tương thích).
+ * <p>API tài khoản PIN ({@code /accounts}, {@code /pin}, khoá, gia hạn) vẫn giữ cho các tài khoản đã cấp.
  *
- * <p>Gỡ hẳn một nhân viên khỏi tổ chức vẫn là {@code DELETE /organizations/{id}/members/{userId}};
- * ở đây chỉ có những việc riêng của nhân viên soát vé.
+ * <p>Thêm, đổi vai và gỡ thành viên nằm ở {@code /organizations/{id}/members}. Ở đây chỉ còn những
+ * việc riêng của nhân viên soát vé. Luồng tạo tài khoản nhân viên qua email đã ngừng:
+ * {@code POST /staff} trả 410; gửi lại / huỷ lời mời cũ vẫn chạy cho những lời mời đã phát.
  */
 @RestController
 @RequestMapping("/v1/organizations/{organizationId}/staff")
+@SuppressWarnings("removal") // Gửi lại / huỷ lời mời cũ còn dùng StaffInvitationHandler cho tới khi hết lời mời.
 public class StaffController {
 
     private final StaffInvitationHandler invitations;
     private final StaffAccountHandler accounts;
+    private final CheckinAssignmentHandler assignments;
     private final StaffQueries queries;
 
-    public StaffController(StaffInvitationHandler invitations, StaffAccountHandler accounts, StaffQueries queries) {
+    public StaffController(
+            StaffInvitationHandler invitations,
+            StaffAccountHandler accounts,
+            CheckinAssignmentHandler assignments,
+            StaffQueries queries) {
         this.invitations = invitations;
         this.accounts = accounts;
+        this.assignments = assignments;
         this.queries = queries;
     }
 
@@ -87,7 +99,34 @@ public class StaffController {
 
     public record InviteResponse(String outcome, String userId) {}
 
-    public record EventsRequest(@NotNull @Size(max = 200) List<UUID> eventIds) {}
+    /**
+     * Gán theo cả sự kiện ({@code eventIds}) và/hoặc theo từng suất ({@code assignments} có
+     * {@code eventSessionId}). Hai danh sách được gộp; cả hai rỗng là gỡ hết phân công còn hiệu lực.
+     */
+    public record EventsRequest(
+            @Size(max = 200) List<UUID> eventIds, @Valid @Size(max = 200) List<TargetRequest> assignments) {
+
+        /** Thiếu cả hai là lỗi, không phải "gỡ hết" — gửi mảng rỗng tường minh nếu muốn gỡ hết. */
+        @AssertTrue(message = "Phải gửi eventIds hoặc assignments — mảng rỗng nếu muốn gỡ hết")
+        public boolean isTargetsPresent() {
+            return eventIds != null || assignments != null;
+        }
+
+        List<CheckinAssignmentHandler.Item> targets() {
+            List<CheckinAssignmentHandler.Item> targets = new ArrayList<>();
+            if (eventIds != null) {
+                eventIds.forEach(eventId -> targets.add(new CheckinAssignmentHandler.Item(eventId, null)));
+            }
+            if (assignments != null) {
+                assignments.forEach(
+                        item -> targets.add(new CheckinAssignmentHandler.Item(item.eventId(), item.eventSessionId())));
+            }
+            return targets;
+        }
+    }
+
+    /** @param eventSessionId bỏ trống là gán cả sự kiện */
+    public record TargetRequest(@NotNull UUID eventId, UUID eventSessionId) {}
 
     @GetMapping
     @RequiresPermission(Permission.ORG_MEMBERS_MANAGE)
@@ -95,12 +134,22 @@ public class StaffController {
         return queries.staffOf(TenantId.of(organizationId));
     }
 
+    /**
+     * ĐÃ NGỪNG — luôn trả 410.
+     *
+     * <p>Chọn 410 thay vì xoá hẳn đường này: client cũ (bản app/web chưa cập nhật) nhận một mã lỗi
+     * nói rõ "đã bỏ" kèm chỉ dẫn, thay vì 404/405 khó hiểu. Không gọi {@code StaffInvitationHandler},
+     * nên không tài khoản Keycloak nào được tạo nữa.
+     *
+     * @deprecated nhân viên tự đăng ký, rồi thêm ở {@code POST /organizations/{id}/members}
+     */
+    @Deprecated(since = "2026-11")
     @PostMapping
     @RequiresPermission(Permission.ORG_MEMBERS_MANAGE)
     public InviteResponse invite(@PathVariable UUID organizationId, @Valid @RequestBody InviteRequest request) {
-        var result = invitations.invite(
-                TenantId.of(organizationId), request.fullName(), request.email(), request.eventIds());
-        return new InviteResponse(result.outcome(), result.userId().toString());
+        throw new ApiException(
+                IdentityErrorCode.STAFF_INVITE_RETIRED,
+                "Không tạo tài khoản nhân viên nữa. Nhờ nhân viên tự đăng ký NexaTicket, rồi thêm họ ở mục Thành viên với vai Staff.");
     }
 
     /** Cấp tài khoản nhân viên: tên đăng nhập tự sinh + PIN 6 số. */
@@ -155,7 +204,7 @@ public class StaffController {
     @RequiresPermission(Permission.ORG_MEMBERS_MANAGE)
     public List<StaffQueries.StaffRow> setEvents(
             @PathVariable UUID organizationId, @PathVariable UUID userId, @Valid @RequestBody EventsRequest request) {
-        invitations.setEvents(TenantId.of(organizationId), UserId.of(userId), request.eventIds());
+        assignments.assign(TenantId.of(organizationId), UserId.of(userId), request.targets());
         return queries.staffOf(TenantId.of(organizationId));
     }
 

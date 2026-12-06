@@ -3,13 +3,17 @@ package com.nexaticket.aichatbox.application.agent;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.nexaticket.aichatbox.application.booking.TicketBookingUseCase;
+import com.nexaticket.aichatbox.application.booking.ActionCards;
+import com.nexaticket.aichatbox.application.booking.BookingProposalUseCase;
+import com.nexaticket.aichatbox.application.preference.CustomerPreferenceUseCase;
+import com.nexaticket.aichatbox.domain.model.ActionCard;
 import com.nexaticket.aichatbox.domain.model.CustomerProfile;
 import com.nexaticket.aichatbox.domain.model.EventBrief;
 import com.nexaticket.aichatbox.domain.model.EventDetail;
 import com.nexaticket.aichatbox.domain.model.EventRef;
 import com.nexaticket.aichatbox.domain.model.EventRules;
 import com.nexaticket.aichatbox.domain.model.OrderSummary;
+import com.nexaticket.aichatbox.domain.model.SessionEvent;
 import com.nexaticket.aichatbox.domain.model.ToolInvocation;
 import com.nexaticket.aichatbox.domain.model.ToolOutcome;
 import com.nexaticket.aichatbox.domain.port.CallerCredentialsPort;
@@ -21,10 +25,13 @@ import com.nexaticket.aichatbox.domain.port.RemoteCallException;
 import com.nexaticket.aichatbox.domain.port.VectorStorePort;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
+import java.util.Arrays;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -76,7 +83,8 @@ public class ToolDispatcher {
     private final VectorStorePort knowledge;
     private final CallerCredentialsPort credentials;
     private final CustomerProfilePort profiles;
-    private final TicketBookingUseCase booking;
+    private final BookingProposalUseCase proposals;
+    private final CustomerPreferenceUseCase preferences;
     private final ObjectMapper json;
     private final AgentMetrics metrics;
 
@@ -86,7 +94,8 @@ public class ToolDispatcher {
             VectorStorePort knowledge,
             CallerCredentialsPort credentials,
             CustomerProfilePort profiles,
-            TicketBookingUseCase booking,
+            BookingProposalUseCase proposals,
+            CustomerPreferenceUseCase preferences,
             ObjectMapper json,
             AgentMetrics metrics) {
         this.ordering = ordering;
@@ -94,7 +103,8 @@ public class ToolDispatcher {
         this.knowledge = knowledge;
         this.credentials = credentials;
         this.profiles = profiles;
-        this.booking = booking;
+        this.proposals = proposals;
+        this.preferences = preferences;
         this.json = json;
         this.metrics = metrics;
     }
@@ -107,28 +117,47 @@ public class ToolDispatcher {
      * dẫn mua vé, và chúng phải đi ra khỏi đây dưới dạng dữ liệu có kiểu chứ không phải bằng cách
      * đọc lại chuỗi JSON ở tầng trên.
      */
-    public record DispatchResult(ToolOutcome outcome, List<EventRef> events) {
+    public record DispatchResult(ToolOutcome outcome, List<EventRef> events, ActionCard action) {
+
+        /** Kết quả chỉ có dữ liệu cho mô hình, kèm sự kiện cho giao diện gắn link. */
+        public DispatchResult(ToolOutcome outcome, List<EventRef> events) {
+            this(outcome, events, null);
+        }
 
         static DispatchResult of(ToolOutcome outcome) {
-            return new DispatchResult(outcome, List.of());
+            return new DispatchResult(outcome, List.of(), null);
+        }
+
+        /**
+         * Kết quả kèm THẺ cho giao diện. Thẻ đi theo kênh có kiểu này, không nằm trong
+         * {@code outcome.payload()}: giao diện không parse chữ của mô hình, và chuỗi VietQR (thẻ
+         * PAYMENT) không bao giờ đi qua mô hình.
+         */
+        static DispatchResult withAction(ToolOutcome outcome, ActionCard action) {
+            return new DispatchResult(outcome, List.of(), action);
         }
     }
 
-    public DispatchResult dispatch(ToolInvocation call) {
-        DispatchResult result = run(call);
+    /**
+     * @param turn phiên và người hỏi của lượt đang chạy — tool đặt vé cần, và mô hình không được điền
+     */
+    public DispatchResult dispatch(TurnContext turn, ToolInvocation call) {
+        DispatchResult result = run(turn, call);
         metrics.recordTool(call.toolName(), result.outcome().failed() ? "failed" : "ok");
         return result;
     }
 
-    private DispatchResult run(ToolInvocation call) {
+    private DispatchResult run(TurnContext turn, ToolInvocation call) {
         try {
             return switch (call.toolName()) {
                 case SupportAgentTools.GET_ORDER_STATUS -> getOrderStatus(call);
                 case SupportAgentTools.GET_EVENT_RULES -> getEventRules(call);
                 case SupportAgentTools.FIND_EVENTS -> findEvents(call);
                 case SupportAgentTools.GET_EVENT_DETAILS -> getEventDetails(call);
-                case SupportAgentTools.GET_CUSTOMER_PROFILE_AND_HISTORY -> getCustomerProfileAndHistory(call);
-                case SupportAgentTools.INITIATE_TICKET_BOOKING -> initiateTicketBooking(call);
+                case SupportAgentTools.GET_CUSTOMER_PROFILE_AND_HISTORY -> getCustomerProfileAndHistory(turn, call);
+                case SupportAgentTools.REMEMBER_CUSTOMER_PREFERENCES -> rememberPreferences(turn, call);
+                case SupportAgentTools.FORGET_CUSTOMER_PREFERENCES -> forgetPreferences(turn, call);
+                case SupportAgentTools.PROPOSE_BOOKING -> proposeBooking(turn, call);
                     // Mô hình gọi một tool không tồn tại. Hiếm, nhưng xảy ra — và im lặng ở đây
                     // biến nó thành một request sai định dạng ở vòng sau.
                 default -> DispatchResult.of(
@@ -185,7 +214,7 @@ public class ToolDispatcher {
      * lưu; "th***@gmail.com" đủ để khách nhận ra tài khoản mà không chép trọn một địa chỉ vào hai
      * nơi không cần nó.
      */
-    private DispatchResult getCustomerProfileAndHistory(ToolInvocation call) {
+    private DispatchResult getCustomerProfileAndHistory(TurnContext turn, ToolInvocation call) {
         String token = credentials.currentAccessToken();
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("found", true);
@@ -212,6 +241,10 @@ public class ToolDispatcher {
                 out.put(
                         "orders",
                         orders.stream().map(ToolDispatcher::describeBrief).toList());
+                List<String> purchased = purchasedEventTitles(orders);
+                if (!purchased.isEmpty()) {
+                    out.put("purchasedEvents", purchased);
+                }
             }
         } catch (RemoteCallException e) {
             log.warn("Không tra được danh sách đơn: {}", e.getMessage());
@@ -220,79 +253,308 @@ public class ToolDispatcher {
                     "Hệ thống đơn hàng tạm thời không phản hồi. ĐỪNG nói là khách không có đơn — "
                             + "hãy mời khách thử lại sau ít phút."));
         }
+        out.put("preferences", preferencesFor(turn));
         return DispatchResult.of(ToolOutcome.ok(call.callId(), write(out)));
     }
 
     /**
-     * Đặt vé hộ khách.
+     * Sở thích khách đã tự nói, hoặc một gợi ý hỏi khi chưa có.
      *
-     * <p>Mọi kết cục "không đặt được vì nghiệp vụ" (hết chỗ, vượt hạn mức, tham số sai) là kết quả
-     * <i>thành công</i> với {@code booked: false} và một lý do — mô hình đọc rồi nói lại. Chỉ khi
-     * một service không phản hồi mới là lỗi, và lúc đó câu đúng là "thử lại sau" chứ không phải
-     * "hết vé".
+     * <p>Không có thì vẫn có khoá {@code preferences} — với lời dặn hỏi một hai câu — thay vì bỏ trống:
+     * mô hình thấy khoá vắng thì không biết là "chưa có" hay "quên tra".
      */
-    private DispatchResult initiateTicketBooking(ToolInvocation call) {
+    private Object preferencesFor(TurnContext turn) {
+        return preferences
+                .view(turn.userId())
+                .<Object>map(view -> {
+                    Map<String, Object> p = new LinkedHashMap<>();
+                    p.put("categories", view.categories());
+                    p.put("cities", view.cities());
+                    if (view.maxBudgetVnd() != null) {
+                        p.put("maxBudgetVnd", view.maxBudgetVnd());
+                    }
+                    if (view.note() != null) {
+                        p.put("note", view.note());
+                    }
+                    return p;
+                })
+                .orElse(Map.of(
+                        "none",
+                        true,
+                        "hint",
+                        "Chưa biết sở thích. Khách muốn gợi ý thì hỏi 1–2 câu (thể loại, thành phố, ngân sách), "
+                                + "rồi gọi rememberCustomerPreferences với điều khách nói."));
+    }
+
+    /**
+     * Tên các sự kiện khách đã mua vé, mới nhất trước, không trùng — từ suất diễn của các đơn ĐÃ THANH TOÁN.
+     *
+     * <p>Đơn chỉ mang {@code eventSessionId}, nên mỗi suất là một lần hỏi catalog. Catalog sập thì bỏ phần
+     * này đi chứ không làm hỏng cả hồ sơ: khách hỏi về đơn vẫn nhận câu trả lời về đơn.
+     */
+    private List<String> purchasedEventTitles(List<OrderSummary> orders) {
+        Set<String> titles = new LinkedHashSet<>();
+        for (OrderSummary order : orders) {
+            if (!"PAID".equals(order.status()) || order.eventSessionId() == null) {
+                continue;
+            }
+            try {
+                catalog.findSessionEvent(order.eventSessionId())
+                        .map(SessionEvent::eventTitle)
+                        .ifPresent(titles::add);
+            } catch (RemoteCallException e) {
+                log.warn("Không tra được sự kiện của suất {}: {}", order.eventSessionId(), e.getMessage());
+                return List.copyOf(titles);
+            }
+        }
+        return List.copyOf(titles);
+    }
+
+    /**
+     * Ghi nhớ điều khách vừa nói về sở thích. Giá trị lạ không làm hỏng lời gọi: phần hợp lệ được lưu,
+     * phần còn lại trả về trong {@code ignored} để mô hình hỏi lại khách.
+     */
+    private DispatchResult rememberPreferences(TurnContext turn, ToolInvocation call) {
+        String rawCategories = call.stringArg("categories");
+        List<String> categories = rawCategories == null
+                ? List.of()
+                : Arrays.stream(rawCategories.split("[,;/]"))
+                        .map(String::trim)
+                        .filter(c -> !c.isEmpty())
+                        .toList();
+        Integer budget = call.intArg("maxBudgetVnd");
+
+        CustomerPreferenceUseCase.Remembered result = preferences.remember(
+                turn.userId(),
+                new CustomerPreferenceUseCase.Update(
+                        categories,
+                        call.stringArg("city"),
+                        budget == null ? null : budget.longValue(),
+                        call.stringArg("note")));
+
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("saved", result.saved().isPresent());
+        result.saved().ifPresent(view -> out.put("preferences", view));
+        if (!result.ignored().isEmpty()) {
+            out.put("ignored", result.ignored());
+        }
+        if (result.saved().isEmpty()) {
+            out.put("hint", "Không có gì hợp lệ để lưu. Hỏi lại khách cho rõ, đừng nói là đã ghi nhớ.");
+        }
+        return DispatchResult.of(ToolOutcome.ok(call.callId(), write(out)));
+    }
+
+    private DispatchResult forgetPreferences(TurnContext turn, ToolInvocation call) {
+        boolean deleted = preferences.forget(turn.userId());
+        return DispatchResult.of(
+                ToolOutcome.ok(
+                        call.callId(),
+                        write(
+                                Map.of(
+                                        "deleted",
+                                        deleted,
+                                        "hint",
+                                        deleted
+                                                ? "Đã xoá hết sở thích đã lưu. Xác nhận với khách."
+                                                : "Không có sở thích nào được lưu. Nói với khách là trợ lý không lưu gì về sở thích của họ."))));
+    }
+
+    /**
+     * Lập ĐỀ XUẤT đặt vé — không giữ chỗ, không tạo đơn (ADR-2001).
+     *
+     * <p>"Không lập được vì nghiệp vụ" (quá 6 vé, khu không có) vẫn là kết quả <i>thành công</i> với
+     * {@code proposed: false} và lý do — mô hình đọc rồi nói lại; chỉ catalog không phản hồi mới là
+     * lỗi. Payload KHÔNG có đường dẫn thanh toán — chưa có đơn nào để thanh toán — và dặn mô hình nói
+     * khách bấm Xác nhận trên thẻ. Bản cũ ({@code initiateTicketBooking}) để mô hình quyết "khách đã
+     * đồng ý" rồi giữ chỗ, tạo đơn ngay: một lần đọc sai ý là một đơn không ai bấm.
+     */
+    private DispatchResult proposeBooking(TurnContext turn, ToolInvocation call) {
         String slug = call.stringArg("slug");
         UUID sessionId = parseUuid(call.stringArg("sessionId"));
         String zoneCode = call.stringArg("zoneCode");
         Integer quantity = call.intArg("quantity");
 
-        if (slug == null || slug.isBlank() || sessionId == null || zoneCode == null || zoneCode.isBlank()) {
+        if (slug == null || slug.isBlank()) {
             return DispatchResult.of(ToolOutcome.ok(
                     call.callId(),
                     write(Map.of(
-                            "booked",
+                            "proposed",
                             false,
                             "reason",
-                            "THIẾU THAM SỐ",
+                            "THIẾU SLUG",
                             "hint",
-                            "Cần slug, sessionId (UUID) và zoneCode — lấy từ getEventDetails."))));
+                            "Gọi findEvents với tên sự kiện khách nói để lấy slug, rồi gọi lại proposeBooking."))));
+        }
+        // Mô hình nhỏ hay bỏ qua getEventDetails và gọi thẳng tool này chỉ với slug và tên hạng vé. Thay
+        // vì trả "thiếu tham số" — rồi mô hình quay sang hỏi KHÁCH mã sessionId, thứ khách không thể biết —
+        // tự tra: suất duy nhất thì chọn luôn, hạng vé khớp tên thì lấy mã khu. Chỉ khi thật sự mơ hồ
+        // (nhiều suất, không khớp hạng) mới trả danh sách để mô hình hỏi khách bằng lời.
+        if (sessionId == null || zoneCode == null || zoneCode.isBlank() || looksLikeName(zoneCode)) {
+            Resolution resolved;
+            try {
+                resolved = resolveSessionAndZone(slug.trim(), sessionId, zoneCode, call.stringArg("ticketType"));
+            } catch (RemoteCallException e) {
+                log.warn("Không tra được chi tiết {} để lập đề xuất: {}", slug, e.getMessage());
+                return DispatchResult.of(ToolOutcome.error(
+                        call.callId(), "Hệ thống danh mục tạm thời không phản hồi. Mời khách thử lại sau ít phút."));
+            }
+            if (resolved.unresolved() != null) {
+                return DispatchResult.of(ToolOutcome.ok(call.callId(), write(resolved.unresolved())));
+            }
+            sessionId = resolved.sessionId();
+            zoneCode = resolved.zoneCode();
         }
         if (quantity == null) {
             return DispatchResult.of(ToolOutcome.ok(
                     call.callId(),
-                    write(Map.of("booked", false, "reason", "THIẾU SỐ LƯỢNG", "hint", "Hỏi khách muốn mấy vé."))));
+                    write(Map.of("proposed", false, "reason", "THIẾU SỐ LƯỢNG", "hint", "Hỏi khách muốn mấy vé."))));
         }
 
         try {
-            TicketBookingUseCase.BookingOutcome outcome =
-                    booking.initiate(slug.trim(), sessionId, zoneCode.trim(), quantity, call.callId());
+            BookingProposalUseCase.ProposalOutcome outcome = proposals.propose(
+                    turn.userId(), turn.sessionId(), slug.trim(), sessionId, zoneCode.trim(), quantity);
             return switch (outcome) {
-                case TicketBookingUseCase.BookingOutcome.Rejected rejected -> DispatchResult.of(
-                        ToolOutcome.ok(call.callId(), write(Map.of("booked", false, "reason", rejected.reason()))));
-                case TicketBookingUseCase.BookingOutcome.Started started -> {
+                case BookingProposalUseCase.ProposalOutcome.Rejected rejected -> DispatchResult.of(
+                        ToolOutcome.ok(call.callId(), write(Map.of("proposed", false, "reason", rejected.reason()))));
+                case BookingProposalUseCase.ProposalOutcome.Proposed proposed -> {
+                    var proposal = proposed.proposal();
                     Map<String, Object> out = new LinkedHashMap<>();
-                    out.put("booked", true);
-                    out.put("eventTitle", started.event().title());
-                    out.put("quantity", started.hold().quantity());
-                    out.put("orderNumber", started.order().orderNumber());
-                    out.put("orderId", started.order().orderId());
-                    out.put("totalVnd", started.order().totalVnd());
-                    out.put(
-                            "holdExpiresVietnamTime",
-                            VN_TIME.format(started.hold().expiresAt()));
-                    if (started.order().paymentExpiresAt() != null) {
-                        out.put(
-                                "paymentExpiresVietnamTime",
-                                VN_TIME.format(started.order().paymentExpiresAt()));
-                    }
-                    out.put("checkoutUrl", started.order().checkoutUrl());
+                    out.put("proposed", true);
+                    out.put("proposalId", proposal.id());
+                    out.put("eventTitle", proposed.event().title());
+                    proposed.event().sessions().stream()
+                            .filter(session -> proposal.eventSessionId().equals(session.id()))
+                            .findFirst()
+                            .filter(session -> session.startsAt() != null)
+                            .ifPresent(session -> out.put("sessionVietnamTime", VN_TIME.format(session.startsAt())));
+                    out.put("zoneCode", proposal.zoneCode());
+                    out.put("tierName", proposed.tier().name());
+                    out.put("quantity", proposal.quantity());
+                    out.put("unitPriceVnd", proposal.unitPriceVnd());
+                    out.put("totalVnd", proposal.totalVnd());
+                    out.put("expiresVietnamTime", VN_TIME.format(proposal.expiresAt()));
                     out.put(
                             "nextStep",
-                            "Báo khách số đơn, tổng tiền và hạn thanh toán, rồi đưa đúng checkoutUrl ở trên "
-                                    + "để họ thanh toán. ĐỪNG tự viết đường dẫn khác.");
-                    // Không kèm EventRef: khách vừa đặt xong, và "xem chỗ và mua vé" gắn vào lúc này
-                    // là mời họ mua lần nữa. Đường đi tiếp duy nhất là checkoutUrl.
-                    yield DispatchResult.of(ToolOutcome.ok(call.callId(), write(out)));
+                            "Nhắc lại tóm tắt và nói khách bấm Xác nhận trên thẻ bên dưới trong 10 phút. "
+                                    + "ĐỪNG nói là đã đặt hay đã giữ chỗ, ĐỪNG tự viết đường dẫn thanh toán.");
+                    // Không kèm EventRef: thẻ xác nhận là đường đi tiếp; "xem chỗ và mua vé" lúc này là
+                    // mời khách mua lần nữa. Thẻ đi riêng, có kiểu — không nằm trong JSON cho mô hình.
+                    yield DispatchResult.withAction(
+                            ToolOutcome.ok(call.callId(), write(out)),
+                            ActionCards.proposal(proposal, proposed.event()));
                 }
             };
         } catch (RemoteCallException e) {
-            log.warn("Không đặt được vé ({} / {}): {}", slug, zoneCode, e.getMessage());
+            log.warn("Không lập được đề xuất ({} / {}): {}", slug, zoneCode, e.getMessage());
             return DispatchResult.of(ToolOutcome.error(
                     call.callId(),
-                    "Hệ thống đặt vé tạm thời không phản hồi. ĐỪNG nói là hết vé — hãy mời khách thử lại "
+                    "Hệ thống danh mục tạm thời không phản hồi. ĐỪNG nói là hết vé — hãy mời khách thử lại "
                             + "sau ít phút hoặc đặt trên trang sự kiện."));
         }
+    }
+
+    /** Kết quả tự tra suất/khu: hoặc đủ hai mã, hoặc một payload "chưa rõ" cho mô hình hỏi khách. */
+    private record Resolution(UUID sessionId, String zoneCode, Map<String, Object> unresolved) {}
+
+    /** Mã khu thật ngắn, không dấu cách ("GA", "VIP", "FLR-16"); tên hạng vé thì có dấu cách hoặc dấu. */
+    private static boolean looksLikeName(String zoneCode) {
+        return zoneCode.trim().contains(" ") || !zoneCode.trim().matches("[A-Za-z0-9_-]{1,20}");
+    }
+
+    private Resolution resolveSessionAndZone(String slug, UUID sessionId, String zoneArg, String ticketType) {
+        Optional<EventDetail> found = catalog.findEventBySlug(slug);
+        if (found.isEmpty()) {
+            return new Resolution(
+                    null,
+                    null,
+                    Map.of(
+                            "proposed",
+                            false,
+                            "reason",
+                            AnswerGrounding.REASON_NO_EVENT_FOR_SLUG,
+                            "hint",
+                            "Gọi findEvents để lấy slug đúng, đừng tự dựng."));
+        }
+        EventDetail event = found.get();
+        List<EventDetail.Session> sessions = event.sessions();
+        EventDetail.Session session;
+        if (sessionId != null) {
+            session = sessions.stream()
+                    .filter(s -> sessionId.equals(s.id()))
+                    .findFirst()
+                    .orElse(null);
+        } else {
+            session = sessions.size() == 1 ? sessions.get(0) : null;
+        }
+        if (session == null) {
+            return new Resolution(
+                    null,
+                    null,
+                    Map.of(
+                            "proposed",
+                            false,
+                            "reason",
+                            "CHƯA RÕ SUẤT",
+                            "sessions",
+                            sessions.stream()
+                                    .map(s -> Map.of(
+                                            "sessionId",
+                                            s.id(),
+                                            "vietnamTime",
+                                            s.startsAt() == null ? "" : VN_TIME.format(s.startsAt())))
+                                    .toList(),
+                            "hint",
+                            "Hỏi khách muốn suất nào (nói theo ngày giờ), rồi gọi lại với sessionId tương ứng."));
+        }
+        String wanted = ticketType != null && !ticketType.isBlank() ? ticketType : zoneArg;
+        EventDetail.Tier tier = matchTier(session.tiers(), wanted);
+        if (tier == null) {
+            return new Resolution(
+                    null,
+                    null,
+                    Map.of(
+                            "proposed",
+                            false,
+                            "reason",
+                            "CHƯA RÕ HẠNG VÉ",
+                            "tiers",
+                            session.tiers().stream()
+                                    .map(t -> Map.of(
+                                            "ticketType", t.name(), "zoneCode", t.zoneCode(), "priceVnd", t.priceVnd()))
+                                    .toList(),
+                            "hint",
+                            "Hỏi khách chọn hạng vé nào trong danh sách, rồi gọi lại với zoneCode tương ứng."));
+        }
+        return new Resolution(session.id(), tier.zoneCode(), null);
+    }
+
+    /** Khớp theo mã khu trước, rồi theo tên hạng vé hoặc tên khu (gập dấu, chứa nhau). */
+    private static EventDetail.Tier matchTier(List<EventDetail.Tier> tiers, String wanted) {
+        if (wanted == null || wanted.isBlank()) {
+            return null;
+        }
+        for (EventDetail.Tier t : tiers) {
+            if (wanted.trim().equalsIgnoreCase(t.zoneCode())) {
+                return t;
+            }
+        }
+        String w = TextFolding.fold(wanted).replaceAll("[^\\p{L}\\p{N}]+", " ").trim();
+        EventDetail.Tier match = null;
+        for (EventDetail.Tier t : tiers) {
+            String name = TextFolding.fold(t.name() + " " + (t.zoneName() == null ? "" : t.zoneName()))
+                    .replaceAll("[^\\p{L}\\p{N}]+", " ")
+                    .trim();
+            String tierName = TextFolding.fold(t.name())
+                    .replaceAll("[^\\p{L}\\p{N}]+", " ")
+                    .trim();
+            if (!w.isEmpty() && (name.contains(w) || w.contains(tierName))) {
+                if (match != null) {
+                    return null; // khớp nhiều hạng — mơ hồ, hỏi khách
+                }
+                match = t;
+            }
+        }
+        return match;
     }
 
     /**
@@ -447,7 +709,7 @@ public class ToolDispatcher {
      * <p>Kèm {@code customerUrl} vì đó là thứ hữu ích nhất mà mô hình có thể đưa cho khách: một
      * đường dẫn bấm được để tự chọn chỗ. Không kèm thì mô hình tự dựng đường dẫn, và nó dựng sai.
      *
-     * <p>Kèm {@code sessionId} và {@code zoneCode} vì đó là hai thứ {@code initiateTicketBooking}
+     * <p>Kèm {@code sessionId} và {@code zoneCode} vì đó là hai thứ {@code proposeBooking}
      * cần — và là cách duy nhất để chúng vào prompt từ nguồn thật thay vì từ trí tưởng tượng.
      */
     private static Map<String, Object> describe(EventDetail event) {

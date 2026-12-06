@@ -138,7 +138,9 @@ class JdbcHandoffRepositoryIT extends AiChatboxTestBase {
             UUID owner = UUID.randomUUID();
             UUID session = newSession(owner);
             Handoff first = repository.openOrExisting(candidate(session, owner, SupportIntent.GENERAL, "một", "q", T0));
-            persist(first.resolve(T0.plusSeconds(30)));
+            assertThat(repository.transition(
+                            first.id(), first.status(), first.assignedAgentId(), first.resolve(T0.plusSeconds(30))))
+                    .isTrue();
 
             Handoff second = repository.openOrExisting(
                     candidate(session, owner, SupportIntent.GENERAL, "hai", "q", T0.plusSeconds(60)));
@@ -207,7 +209,9 @@ class JdbcHandoffRepositoryIT extends AiChatboxTestBase {
             assertThat(repository.findById(UUID.randomUUID())).isEmpty();
 
             Handoff opened = openNew(SupportIntent.GENERAL, "r", "q", T0);
-            persist(opened.resolve(T0.plusSeconds(1)));
+            assertThat(repository.transition(
+                            opened.id(), opened.status(), opened.assignedAgentId(), opened.resolve(T0.plusSeconds(1))))
+                    .isTrue();
 
             assertThat(repository.openBySession(opened.sessionId())).isEmpty();
             assertThat(repository.findById(opened.id())).isPresent();
@@ -220,7 +224,9 @@ class JdbcHandoffRepositoryIT extends AiChatboxTestBase {
             Handoff c = openNew(SupportIntent.GENERAL, "c", "q", T0.plusSeconds(120));
             Handoff b = openNew(SupportIntent.GENERAL, "b", "q", T0.plusSeconds(60));
             Handoff done = openNew(SupportIntent.GENERAL, "xong", "q", T0.plusSeconds(10));
-            persist(done.resolve(T0.plusSeconds(20)));
+            assertThat(repository.transition(
+                            done.id(), done.status(), done.assignedAgentId(), done.resolve(T0.plusSeconds(20))))
+                    .isTrue();
 
             assertThat(repository.queue(null, null, 50, 0))
                     .extracting(Handoff::id)
@@ -256,7 +262,12 @@ class JdbcHandoffRepositoryIT extends AiChatboxTestBase {
             Handoff assigned = openNew(SupportIntent.GENERAL, "giu", "q", T0.plusSeconds(1));
             Handoff resolved = openNew(SupportIntent.GENERAL, "xong", "q", T0.plusSeconds(2));
             repository.claim(assigned.id(), UUID.randomUUID(), T0.plusSeconds(3));
-            persist(resolved.resolve(T0.plusSeconds(4)));
+            assertThat(repository.transition(
+                            resolved.id(),
+                            resolved.status(),
+                            resolved.assignedAgentId(),
+                            resolved.resolve(T0.plusSeconds(4))))
+                    .isTrue();
 
             assertThat(ids(repository.search(null, Set.of(HandoffStatus.WAITING), null, null, true, 50, 0)))
                     .containsExactly(waiting.id());
@@ -367,7 +378,9 @@ class JdbcHandoffRepositoryIT extends AiChatboxTestBase {
         @DisplayName("không nhận được phiếu đã đóng hoặc phiếu không tồn tại")
         void khong_nhan_duoc() {
             Handoff opened = openNew(SupportIntent.GENERAL, "r", "q", T0);
-            persist(opened.resolve(T0.plusSeconds(1)));
+            assertThat(repository.transition(
+                            opened.id(), opened.status(), opened.assignedAgentId(), opened.resolve(T0.plusSeconds(1))))
+                    .isTrue();
 
             assertThat(repository.claim(opened.id(), UUID.randomUUID(), T0.plusSeconds(2)))
                     .isEmpty();
@@ -418,7 +431,7 @@ class JdbcHandoffRepositoryIT extends AiChatboxTestBase {
     }
 
     @Nested
-    @DisplayName("transition")
+    @DisplayName("transition (thay save từ 6.1)")
     class Save {
 
         @Test
@@ -427,10 +440,16 @@ class JdbcHandoffRepositoryIT extends AiChatboxTestBase {
             Handoff opened = openNew(SupportIntent.GENERAL, "r", "q", T0);
             UUID agent = UUID.randomUUID();
             Handoff assigned = opened.assignTo(agent, T0.plusSeconds(10));
-            persist(assigned);
+            assertThat(repository.transition(opened.id(), opened.status(), null, assigned))
+                    .isTrue();
             assertThat(repository.findById(opened.id()).orElseThrow().status()).isEqualTo(HandoffStatus.ASSIGNED);
 
-            persist(assigned.resolve(T0.plusSeconds(99)));
+            assertThat(repository.transition(
+                            assigned.id(),
+                            assigned.status(),
+                            assigned.assignedAgentId(),
+                            assigned.resolve(T0.plusSeconds(99))))
+                    .isTrue();
 
             Handoff loaded = repository.findById(opened.id()).orElseThrow();
             assertThat(loaded.status()).isEqualTo(HandoffStatus.RESOLVED);
@@ -444,7 +463,9 @@ class JdbcHandoffRepositoryIT extends AiChatboxTestBase {
         void dong_thang_phieu_chua_nhan() {
             Handoff opened = openNew(SupportIntent.GENERAL, "r", "q", T0);
 
-            persist(opened.resolve(T0.plusSeconds(5)));
+            assertThat(repository.transition(
+                            opened.id(), opened.status(), opened.assignedAgentId(), opened.resolve(T0.plusSeconds(5))))
+                    .isTrue();
 
             Handoff loaded = repository.findById(opened.id()).orElseThrow();
             assertThat(loaded.status()).isEqualTo(HandoffStatus.RESOLVED);
@@ -471,7 +492,8 @@ class JdbcHandoffRepositoryIT extends AiChatboxTestBase {
                     null,
                     null);
 
-            assertThatThrownBy(() -> persist(inconsistent)).isInstanceOf(DataIntegrityViolationException.class);
+            assertThatThrownBy(() -> repository.transition(opened.id(), opened.status(), null, inconsistent))
+                    .isInstanceOf(DataIntegrityViolationException.class);
         }
     }
 
