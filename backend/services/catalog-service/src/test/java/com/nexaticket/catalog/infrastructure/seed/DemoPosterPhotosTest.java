@@ -46,7 +46,7 @@ class DemoPosterPhotosTest {
     }
 
     @Test
-    @DisplayName("năm thể loại của dữ liệu mẫu đều có ảnh")
+    @DisplayName("bốn thể loại của dữ liệu mẫu đều có ảnh")
     void du_bon_the_loai() {
         Map<String, String> categoryBySlug = DemoData.EVENTS.stream()
                 .collect(java.util.stream.Collectors.toMap(
@@ -59,7 +59,7 @@ class DemoPosterPhotosTest {
 
         // Thiếu cả một thể loại thì trang chủ có một dải thẻ toàn bìa tự vẽ nằm giữa những thẻ có
         // ảnh — dễ bị hiểu thành lỗi tải ảnh chứ không phải một khoảng trống trong dữ liệu mẫu.
-        assertThat(covered).containsExactlyInAnyOrder("nhac-song", "san-khau", "the-thao", "hoi-thao", "khac");
+        assertThat(covered).containsExactlyInAnyOrder("nhac-song", "san-khau", "the-thao", "hoi-thao");
     }
 
     @Test
@@ -107,7 +107,7 @@ class DemoPosterPhotosTest {
     @Test
     @DisplayName("ảnh nguồn CC0 dùng URL https đầy đủ, trỏ thẳng tới tệp JPEG")
     void anh_cc0_dung_url_day_du() {
-        String url = DemoPosterPhotos.forSlug("dem-nhac-sai-gon-xua")
+        String url = DemoPosterPhotos.forSlug("dem-dong-sai-gon-live-concert")
                 .orElseThrow()
                 .url()
                 .toString();

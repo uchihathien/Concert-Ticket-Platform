@@ -16,11 +16,13 @@ import com.nexaticket.catalog.domain.port.EventRepository;
 import com.nexaticket.catalog.domain.port.VenueRepository;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
+import java.time.DayOfWeek;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalTime;
 import java.time.ZoneId;
 import java.time.ZonedDateTime;
+import java.time.temporal.TemporalAdjusters;
 import java.util.List;
 import java.util.UUID;
 import org.slf4j.Logger;
@@ -317,11 +319,40 @@ public class DemoCatalogSeeder implements ApplicationRunner {
      * @param salesOpenDaysBefore cửa bán mở trước giờ diễn bao nhiêu ngày
      */
     record SessionSpec(
-            int daysFromNow, int hourVn, int durationMinutes, int salesOpenDaysBefore, List<PriceSpec> prices) {
+            int daysFromNow,
+            int hourVn,
+            int durationMinutes,
+            int salesOpenDaysBefore,
+            List<PriceSpec> prices,
+            int minuteVn,
+            DayOfWeek weekday) {
+
+        SessionSpec(int daysFromNow, int hourVn, int durationMinutes, int salesOpenDaysBefore, List<PriceSpec> prices) {
+            this(daysFromNow, hourVn, durationMinutes, salesOpenDaysBefore, prices, 0, null);
+        }
+
+        /**
+         * Suất rơi vào một thứ cố định trong tuần — tối thứ Bảy, sáng Chủ nhật — như lịch sự kiện
+         * thật. Ngày lấy là thứ {@code weekday} đầu tiên kể từ {@code daysFromNow} ngày tới.
+         */
+        static SessionSpec on(
+                DayOfWeek weekday,
+                int daysFromNow,
+                int hourVn,
+                int minuteVn,
+                int durationMinutes,
+                int salesOpenDaysBefore,
+                List<PriceSpec> prices) {
+            return new SessionSpec(
+                    daysFromNow, hourVn, durationMinutes, salesOpenDaysBefore, prices, minuteVn, weekday);
+        }
 
         EventSession toDomain(UUID eventId, Instant now) {
-            ZonedDateTime start =
-                    ZonedDateTime.ofInstant(now, VN).plusDays(daysFromNow).with(LocalTime.of(hourVn, 0));
+            ZonedDateTime day = ZonedDateTime.ofInstant(now, VN).plusDays(daysFromNow);
+            if (weekday != null) {
+                day = day.with(TemporalAdjusters.nextOrSame(weekday));
+            }
+            ZonedDateTime start = day.with(LocalTime.of(hourVn, minuteVn));
             Instant startsAt = start.toInstant();
             return EventSession.create(
                     eventId,
