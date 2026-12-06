@@ -46,7 +46,7 @@ class DemoPosterPhotosTest {
     }
 
     @Test
-    @DisplayName("bốn thể loại của dữ liệu mẫu đều có ảnh")
+    @DisplayName("năm thể loại của dữ liệu mẫu đều có ảnh")
     void du_bon_the_loai() {
         Map<String, String> categoryBySlug = DemoData.EVENTS.stream()
                 .collect(java.util.stream.Collectors.toMap(
@@ -59,7 +59,7 @@ class DemoPosterPhotosTest {
 
         // Thiếu cả một thể loại thì trang chủ có một dải thẻ toàn bìa tự vẽ nằm giữa những thẻ có
         // ảnh — dễ bị hiểu thành lỗi tải ảnh chứ không phải một khoảng trống trong dữ liệu mẫu.
-        assertThat(covered).containsExactlyInAnyOrder("nhac-song", "san-khau", "the-thao", "hoi-thao");
+        assertThat(covered).containsExactlyInAnyOrder("nhac-song", "san-khau", "the-thao", "hoi-thao", "khac");
     }
 
     @Test
@@ -91,5 +91,27 @@ class DemoPosterPhotosTest {
     @DisplayName("sự kiện chưa chọn ảnh trả về rỗng chứ không ném")
     void su_kien_chua_chon_anh() {
         assertThat(DemoPosterPhotos.forSlug("mot-su-kien-moi-them")).isEmpty();
+    }
+
+    @Test
+    @DisplayName("mọi sự kiện mẫu đều có ảnh chụp — không sự kiện nào phải dùng bìa tự vẽ")
+    void moi_su_kien_deu_co_anh_chup() {
+        // Bìa tự vẽ chỉ là đường dự phòng khi tải ảnh hỏng. Thêm sự kiện mẫu mà quên chọn ảnh thì
+        // trang chủ lẫn vào một thẻ trông khác hẳn phần còn lại — chặn ở đây thay vì để người xem
+        // demo phát hiện.
+        assertThat(DemoData.EVENTS).allSatisfy(event -> assertThat(DemoPosterPhotos.forSlug(event.slug()))
+                .as("Sự kiện mẫu %s chưa có ảnh chụp", event.slug())
+                .isPresent());
+    }
+
+    @Test
+    @DisplayName("ảnh nguồn CC0 dùng URL https đầy đủ, trỏ thẳng tới tệp JPEG")
+    void anh_cc0_dung_url_day_du() {
+        String url = DemoPosterPhotos.forSlug("dem-nhac-sai-gon-xua")
+                .orElseThrow()
+                .url()
+                .toString();
+
+        assertThat(url).startsWith("https://cdn.stocksnap.io/").endsWith(".jpg");
     }
 }
