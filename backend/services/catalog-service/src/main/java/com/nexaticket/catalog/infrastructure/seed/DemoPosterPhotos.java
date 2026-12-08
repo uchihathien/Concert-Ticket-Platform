@@ -104,6 +104,7 @@ final class DemoPosterPhotos {
             Map.entry("dem-nhac-mua-thu", new Photo("photo-1472653816316-3ad6f10a6592", "Aranxa Esteve")),
             Map.entry("rock-fest-bien-dong", new Photo("photo-1619229725920-ac8b63b0631a", "Colin Lloyd")),
             Map.entry("rock-fest-mien-trung", new Photo("photo-1454908027598-28c44b1716c1", "Joey Thompson")),
+            Map.entry("bigbang-my-dinh", new Photo("photo-1516450360452-9312f5e86fc7", "Aditya Chinchure")),
 
             // --- Sân khấu --------------------------------------------------------------------
             Map.entry("giao-huong-mua-dong", new Photo("photo-1503095396549-807759245b35", "Kyle Head")),
