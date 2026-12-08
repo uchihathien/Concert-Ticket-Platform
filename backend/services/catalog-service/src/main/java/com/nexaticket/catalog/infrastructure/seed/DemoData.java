@@ -16,6 +16,7 @@ import com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.EventSpec;
 import com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.PriceSpec;
 import com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.SessionSpec;
 import com.nexaticket.catalog.infrastructure.seed.DemoCatalogSeeder.VenueSpec;
+import java.time.DayOfWeek;
 import java.util.List;
 import java.util.stream.Stream;
 
@@ -184,7 +185,49 @@ final class DemoData {
                     new StageArea(StageShape.CIRCLE, 0, -4, 7, 0),
                     List.of(
                             tables("VIP", "Bàn VIP sát sân khấu", 8, 8, 0, 6, 1.6),
-                            tables("TB", "Bàn thường", 16, 8, 0, 22, 1.6))));
+                            tables("TB", "Bàn thường", 16, 8, 0, 22, 1.6))),
+
+            // Sân Mỹ Đình ở CẤU HÌNH CONCERT: sân khấu ở một đầu sân, khán giả chia mười hạng vé.
+            //
+            // Là một địa điểm riêng chứ không sửa "san-van-dong-quoc-gia" ở trên: khu thuộc về địa
+            // điểm, mà cấu hình bóng đá (một sân đứng + hai khán đài) với cấu hình concert là hai
+            // cách chia chỗ khác hẳn nhau của cùng một sân.
+            //
+            // Mỗi khu ở đây là MỘT HẠNG VÉ, không phải một block ghế. Web khách có mô hình 3D dựng
+            // tay cho sân này (`venue-3d/events/bigbang-my-dinh.ts`) và nó nối vào tồn kho qua đúng
+            // mười mã khu dưới đây — đổi mã ở một bên thì phải đổi cả bên kia.
+            //
+            // Số ghế cố ý nhỏ hơn sân thật nhiều lần: tồn kho sinh mỗi ghế một dòng cho mỗi suất,
+            // và 40.000 dòng một đêm diễn chỉ làm mọi thao tác thử tay chậm đi.
+            new VenueSpec(
+                    "my-dinh-concert",
+                    "Sân vận động Quốc gia Mỹ Đình",
+                    "Hà Nội",
+                    "Đường Lê Đức Thọ, Nam Từ Liêm, Hà Nội",
+                    List.of(
+                            standing("ULTIMATE", "Ultimate VIP — đứng sát sân khấu", 600),
+                            seated("DIAMOND", "Diamond VIP", 8, 24),
+                            seated("GOLD", "Gold VIP", 8, 24),
+                            seated("PREMIUM", "Premium", 10, 30),
+                            seated("CAT1", "CAT 1", 10, 32),
+                            seated("CAT2", "CAT 2", 10, 32),
+                            standing("STANDING", "Standing Zone — đứng cuối sân", 1500),
+                            seated("CAT3", "CAT 3", 12, 36),
+                            seated("CAT4", "CAT 4", 12, 36),
+                            seated("CAT5", "CAT 5 — tầm nhìn hạn chế", 14, 36))));
+
+    /** Mười hạng vé của đêm diễn ở Mỹ Đình, dùng chung cho cả hai suất. */
+    private static final List<PriceSpec> MY_DINH_CONCERT_PRICES = List.of(
+            new PriceSpec("ULTIMATE", "Ultimate VIP (vé đứng)", 10_500_000),
+            new PriceSpec("DIAMOND", "Diamond VIP", 9_800_000),
+            new PriceSpec("GOLD", "Gold VIP", 8_500_000),
+            new PriceSpec("PREMIUM", "Premium", 7_500_000),
+            new PriceSpec("CAT1", "CAT 1", 6_500_000),
+            new PriceSpec("CAT2", "CAT 2", 5_500_000),
+            new PriceSpec("STANDING", "Standing Zone (vé đứng)", 4_500_000),
+            new PriceSpec("CAT3", "CAT 3", 3_500_000),
+            new PriceSpec("CAT4", "CAT 4", 2_000_000),
+            new PriceSpec("CAT5", "CAT 5 (tầm nhìn hạn chế)", 1_000_000));
 
     // -----------------------------------------------------------------------
     // Sự kiện
@@ -1038,7 +1081,37 @@ final class DemoData {
                             List.of(
                                     new PriceSpec("A", "Khán đài A", 260_000),
                                     new PriceSpec("B", "Khán đài B", 180_000),
-                                    new PriceSpec("C", "Khán đài C", 120_000))))));
+                                    new PriceSpec("C", "Khán đài C", 120_000))))),
+
+            // NGOẠI LỆ có chủ đích với quy ước "nghệ sĩ hư cấu" của dữ liệu mẫu (xem DemoDataExtra):
+            // đây là sự kiện trình diễn tính năng xem góc nhìn 3D từ vị trí vé, và mô hình 3D dựng
+            // tay ở web khách được dựng theo đúng sơ đồ chỗ của đêm diễn này. Phần mô tả nói rõ nó
+            // là sự kiện minh hoạ; ảnh bìa vẫn là ảnh khán giả chung chung, KHÔNG phải poster của
+            // nghệ sĩ (xem DemoPosterPhotos).
+            //
+            // Slug phải trùng `id` của mô hình trong `venue-3d/events/bigbang-my-dinh.ts`: web khách
+            // tìm mô hình dựng tay theo slug sự kiện.
+            //
+            // Nằm cuối danh sách nên hiện lên đầu trang chủ.
+            new EventSpec(
+                    "bigbang-my-dinh",
+                    "BIGBANG World Tour · XX : COSMOS in Hà Nội",
+                    "Hai đêm diễn tại sân Mỹ Đình. Xem trước góc nhìn 3D từ từng hạng vé.",
+                    """
+                    Hai đêm diễn tại sân vận động Quốc gia Mỹ Đình, sân khấu chính nối đường catwalk                     chữ V ra giữa sân.
+
+                    Hạng vé: Ultimate VIP và Standing Zone là vé đứng, không đánh số. Các hạng còn lại                     là vé ngồi, số ghế in trên vé. CAT 5 là hạng tầm nhìn hạn chế.
+
+                    Trước khi chọn vé, mở "Góc nhìn 3D" ở phần sơ đồ chỗ để ngồi thử từng hạng vé và                     xem sân khấu trông thế nào từ đó.
+
+                    Lưu ý: đây là sự kiện minh hoạ cho tính năng xem góc nhìn 3D của NexaTicket.                     NexaTicket không phải kênh bán vé chính thức của chương trình này.""",
+                    "nhac-song",
+                    "my-dinh-concert",
+                    poster("bigbang-my-dinh"),
+                    PUBLISHED,
+                    List.of(
+                            SessionSpec.on(DayOfWeek.SATURDAY, 40, 19, 30, 180, 75, MY_DINH_CONCERT_PRICES),
+                            SessionSpec.on(DayOfWeek.SUNDAY, 41, 19, 30, 180, 75, MY_DINH_CONCERT_PRICES))));
 
     // -----------------------------------------------------------------------
     // Danh sách dùng thật: nòng cốt + phần mở rộng ở {@link DemoDataExtra}.

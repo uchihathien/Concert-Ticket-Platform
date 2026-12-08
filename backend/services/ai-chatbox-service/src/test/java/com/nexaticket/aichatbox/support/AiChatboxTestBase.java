@@ -43,8 +43,11 @@ import org.testcontainers.containers.PostgreSQLContainer;
 @Import(FakeAiProviders.class)
 public abstract class AiChatboxTestBase {
 
+    // Ghim bản pgvector: tag `pg16` trôi theo bản mới nhất, và ngày 08/12/2026 nó nhảy từ 0.8.7 lên
+    // 1.0.0 — KnowledgeBaseIT (R-29) đỏ ngay dù không dòng mã nào đổi. Lên bản mới là một quyết
+    // định có chủ đích: đổi tag ở đây và chạy lại bộ IT, chứ không để nó tự xảy ra trong một PR khác.
     private static final PostgreSQLContainer<?> POSTGRES =
-            PostgresSingleton.forDatabase("ai_chatbox_db", "pgvector/pgvector:pg16", "vector");
+            PostgresSingleton.forDatabase("ai_chatbox_db", "pgvector/pgvector:0.8.7-pg16", "vector");
 
     @DynamicPropertySource
     static void datasource(DynamicPropertyRegistry registry) {
