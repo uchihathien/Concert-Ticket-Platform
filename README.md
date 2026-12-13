@@ -1,8 +1,99 @@
 # NexaTicket
 
-Nền tảng bán vé sự kiện có chọn chỗ realtime, thanh toán VietQR, soát vé QR — thị trường Việt Nam.
+**Nền tảng bán vé sự kiện** có chọn chỗ realtime, thanh toán VietQR (payOS) và soát vé bằng QR — thiết kế cho thị trường Việt Nam.
 
-Kiến trúc microservices + DDD, nền tảng giữ tiền. Toàn bộ thiết kế ở [`docs/architecture-v2/`](docs/architecture-v2/README.md).
+Hệ thống gồm **12 service nghiệp vụ + 1 API gateway** theo kiến trúc microservices và DDD. Mỗi service có database PostgreSQL riêng, giao tiếp đồng bộ qua REST và bất đồng bộ qua RabbitMQ.
+
+![Java](https://img.shields.io/badge/Java-21-orange) ![Spring Boot](https://img.shields.io/badge/Spring%20Boot-3.5-brightgreen) ![PostgreSQL](https://img.shields.io/badge/PostgreSQL-per%20service-336791) ![RabbitMQ](https://img.shields.io/badge/RabbitMQ-quorum%20queues-ff6600) ![Keycloak](https://img.shields.io/badge/Keycloak-OIDC-4d4d4d) ![Next.js](https://img.shields.io/badge/Next.js-frontend-black)
+
+## Sơ đồ kiến trúc
+
+```mermaid
+flowchart LR
+  subgraph Client["Client"]
+    FE["Next.js apps<br/>customer · admin · platform · scanner"]
+    MOB["Expo mobile apps"]
+  end
+
+  GW["api-gateway<br/>JWT · rate limit · correlationId"]
+  KC["Keycloak<br/>OIDC / JWKS"]
+  RT["realtime-gateway<br/>WebSocket"]
+  MQ[["RabbitMQ<br/>quorum queues · transactional outbox"]]
+  PAYOS["payOS<br/>chuyển khoản VietQR"]
+
+  subgraph Services["Service nghiệp vụ (mỗi service một database)"]
+    IDN["identity"]
+    CAT["catalog"]
+    INV["inventory (core)"]
+    ORD["ordering"]
+    PAY["payment"]
+    TIC["ticketing"]
+    LED["ledger (core)"]
+    PO["payout"]
+    NOT["notification"]
+    ANA["analytics"]
+    AI["ai-chatbox"]
+  end
+
+  FE --> GW
+  MOB --> GW
+  FE -. WebSocket .-> RT
+  GW --> KC
+  GW --> IDN & CAT & INV & ORD & PAY & TIC & LED & PO & ANA & AI
+
+  ORD --> MQ
+  PAY --> MQ
+  INV --> MQ
+  TIC --> MQ
+  MQ --> LED
+  MQ --> NOT
+  MQ --> ANA
+  MQ --> RT
+  PAY <--> PAYOS
+```
+
+## Điểm kỹ thuật nổi bật
+
+- **Saga orchestration cho luồng tiền.** Checkout đi qua 4 service với 4 database. Có state machine tập trung và bước bù trừ, nên khi một đơn bị kẹt, có thể tra trạng thái bằng một truy vấn. Chi tiết: [sagas.md](docs/architecture-v2/sagas.md).
+- **Transactional outbox ở mọi service ghi dữ liệu.** Event được ghi cùng transaction với dữ liệu nghiệp vụ, không bao giờ mất khi broker tạm hỏng. Outbox giữ vĩnh viễn và đóng vai trò nhật ký sự kiện.
+- **Consumer idempotent, không phụ thuộc thứ tự message.** Mỗi consumer xử lý trùng theo `eventId` và cho kết quả đúng dù message đến lệch thứ tự.
+- **Idempotency-Key cho mọi endpoint ghi.** Tránh tạo đơn hoặc thu tiền hai lần khi client retry.
+- **Sổ cái kép cho tiền giữ hộ.** Tách rõ tài khoản ký quỹ, đối soát và chi trả. Không vai trò tổ chức nào chạm được vào sổ cái ([custodial-funds.md](docs/architecture-v2/custodial-funds.md)).
+- **Chống lỗi lan truyền ở mọi lời gọi đồng bộ.** Circuit breaker, retry có jitter, bulkhead và timeout (Resilience4j).
+- **Quan sát được từ đầu.** Mọi service có health check, OpenTelemetry và structured log kèm `correlationId` và `causationId`.
+- **Phân quyền theo vai trò.** Từ `SUPER_ADMIN` đến `CHECKIN_STAFF` và `CUSTOMER`, quyền được kiểm tra tại gateway và tại từng service.
+
+## Công nghệ
+
+| Lớp | Công nghệ |
+| --- | --- |
+| Backend | Java 21, Spring Boot 3.5, Spring Cloud Gateway, Maven multi-module |
+| Dữ liệu | PostgreSQL (mỗi service một database), Flyway migration |
+| Bất đồng bộ | RabbitMQ (quorum queue, publisher confirms), transactional outbox |
+| Xác thực | Keycloak (OIDC, JWT, JWKS) |
+| Thanh toán | payOS (VietQR) |
+| Frontend | Next.js (4 web app), Expo (mobile), pnpm workspace |
+| Hạ tầng | Docker Compose, RabbitMQ topology scripts |
+
+## Danh mục service
+
+| Service | Vai trò |
+| --- | --- |
+| api-gateway | Route, xác thực JWT, rate limit, CORS |
+| identity-service | Tài khoản, tổ chức, vai trò |
+| catalog-service | Sự kiện, suất diễn, hạng vé |
+| inventory-service | Giữ chỗ và tồn kho ghế (core) |
+| realtime-gateway | WebSocket đẩy trạng thái ghế realtime |
+| ordering-service | Đơn hàng, điều phối saga checkout |
+| payment-service | Tạo yêu cầu thanh toán, nhận webhook payOS |
+| ledger-service | Sổ cái kép cho tiền giữ hộ (core) |
+| payout-service | Đối soát và chi trả (công cụ nội bộ của superadmin) |
+| ticketing-service | Phát hành vé và soát vé QR |
+| notification-service | Email và thông báo |
+| analytics-service | Báo cáo bán vé và doanh thu |
+| ai-chatbox-service | Trợ lý hỗ trợ khách (tùy chọn) |
+
+Chi tiết từng service, ranh giới và phụ thuộc: [services.md](docs/architecture-v2/services.md).
 
 ## Hai repo
 
