@@ -124,6 +124,23 @@ public class AnthropicLlmAdapter implements LlmProviderPort {
      * lời dẫn vừa có tool call là bình thường, và coi lời dẫn đó là câu trả lời cuối sẽ khiến agent
      * trả lời khách bằng "để mình tra giúp bạn nhé" rồi dừng lại ở đó.
      */
+    /**
+     * Tên tool như ta đã khai, khi phía kia trả về tên bị đổi.
+     *
+     * <p>Một số cổng trung gian (chạy Claude qua Claude Code) đổi tên tool của khách thêm đuôi
+     * {@code _ide} để khỏi trùng với tool của chính nó, và trả nguyên tên đã đổi trong khối
+     * {@code tool_use}. Không gỡ đuôi thì {@code ToolDispatcher} không nhận ra tên, mô hình gọi lại
+     * mãi tới hết vòng, và khách bị chuyển sang nhân viên cho một câu hỏi tra được. Không tool nào
+     * của ta tên kết thúc bằng {@code _ide}, nên gỡ đuôi này không đụng tới tên thật.
+     */
+    static String canonicalToolName(String name) {
+        return name != null && name.endsWith(PROXY_TOOL_SUFFIX)
+                ? name.substring(0, name.length() - PROXY_TOOL_SUFFIX.length())
+                : name;
+    }
+
+    private static final String PROXY_TOOL_SUFFIX = "_ide";
+
     private LlmTurn interpret(Message response) {
         List<ToolInvocation> calls = new ArrayList<>();
         StringBuilder text = new StringBuilder();
@@ -144,7 +161,8 @@ public class AnthropicLlmAdapter implements LlmProviderPort {
                     .ifPresent(t -> echo.add(ContentBlockParam.ofRedactedThinking(
                             RedactedThinkingBlockParam.builder().data(t.data()).build())));
             block.toolUse().ifPresent(t -> {
-                calls.add(new ToolInvocation(t.id(), t.name(), asMap(t._input())));
+                calls.add(new ToolInvocation(t.id(), canonicalToolName(t.name()), asMap(t._input())));
+                // Bản vọng lại giữ NGUYÊN tên mà phía kia đã phát: lượt sau gửi lại đúng cái nó gửi.
                 echo.add(ContentBlockParam.ofToolUse(ToolUseBlockParam.builder()
                         .id(t.id())
                         .name(t.name())

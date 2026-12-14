@@ -118,7 +118,10 @@ public class OllamaLlmAdapter implements LlmProviderPort {
 
         // Phần đọc phản hồi cũng bọc: một hình dạng lạ không được thoát ra dưới dạng 500 không phiếu.
         try {
-            return interpret(response, messages);
+            return interpret(
+                    response,
+                    messages,
+                    request.tools().stream().map(ToolSpec::name).collect(java.util.stream.Collectors.toSet()));
         } catch (LlmUnavailableException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -126,11 +129,32 @@ public class OllamaLlmAdapter implements LlmProviderPort {
         }
     }
 
-    private LlmTurn interpret(JsonNode response, List<Map<String, Object>> messages) {
+    /**
+     * Một dòng cho mỗi lời gọi: biết một lượt chat chậm vì đâu — prompt dài phải đọc lại (prompt
+     * cache trượt), hay sinh nhiều chữ, hay số vòng ReAct. Ollama trả các số này trong mọi phản hồi
+     * không stream; đơn vị là nano giây.
+     */
+    private static void logTiming(JsonNode response) {
+        if (!log.isInfoEnabled()) {
+            return;
+        }
+        long promptTokens = response.path("prompt_eval_count").asLong(0);
+        long outputTokens = response.path("eval_count").asLong(0);
+        log.info(
+                "Ollama: tổng {} ms · đọc prompt {} token / {} ms · sinh {} token / {} ms",
+                response.path("total_duration").asLong(0) / 1_000_000,
+                promptTokens,
+                response.path("prompt_eval_duration").asLong(0) / 1_000_000,
+                outputTokens,
+                response.path("eval_duration").asLong(0) / 1_000_000);
+    }
+
+    private LlmTurn interpret(JsonNode response, List<Map<String, Object>> messages, java.util.Set<String> toolNames) {
         if (response == null || !response.has("message")) {
             throw new LlmUnavailableException("Ollama trả phản hồi không có message", null);
         }
         warnIfContextNearlyFull(response);
+        logTiming(response);
         JsonNode message = response.get("message");
 
         List<ToolInvocation> calls = toolCalls(message);
@@ -139,6 +163,12 @@ public class OllamaLlmAdapter implements LlmProviderPort {
         }
 
         String text = message.path("content").asText("");
+        // qwen2.5 đôi khi viết lệnh gọi tool vào PHẦN CHỮ thay vì trường tool_calls — đo được khách nhận
+        // nguyên "<tools></tools>" hay một khối JSON. Đọc lại thành lời gọi thật nếu tên tool có thật.
+        List<ToolInvocation> textual = textualToolCalls(text, toolNames);
+        if (!textual.isEmpty()) {
+            return new LlmTurn.ToolRequest(textual, messages);
+        }
         if (text.isBlank()) {
             // Không lời, không tool. Với mô hình nhỏ thì đây là một kết cục có thật, và trả về một
             // câu rỗng sẽ hiện lên màn hình chat như một bong bóng trắng.
@@ -194,6 +224,53 @@ public class OllamaLlmAdapter implements LlmProviderPort {
      * reportIncident(description="null")} qua được kiểm "không rỗng". Số thực có phần lẻ bằng 0
      * ({@code 2.0}) về {@code Long} vì Ollama trả số nguyên theo kiểu đó.
      */
+    private static final java.util.regex.Pattern TOOL_CALL_BLOCK = java.util.regex.Pattern.compile(
+            "<tool_call>\\s*(\\{.*?\\})\\s*</tool_call>", java.util.regex.Pattern.DOTALL);
+
+    /**
+     * Lời gọi tool viết trong phần chữ: {@code <tool_call>{"name":…,"arguments":{…}}</tool_call>}, hoặc
+     * cả câu trả lời chỉ là một object JSON như vậy. Tên tool lạ thì bỏ qua — chữ đó là lời của mô hình.
+     */
+    static List<ToolInvocation> textualToolCalls(String text, java.util.Set<String> toolNames) {
+        if (text == null || text.isBlank()) {
+            return List.of();
+        }
+        List<String> candidates = new ArrayList<>();
+        java.util.regex.Matcher m = TOOL_CALL_BLOCK.matcher(text);
+        while (m.find()) {
+            candidates.add(m.group(1));
+        }
+        String trimmed = text.strip();
+        if (candidates.isEmpty() && trimmed.startsWith("{") && trimmed.endsWith("}")) {
+            candidates.add(trimmed);
+        }
+        List<ToolInvocation> calls = new ArrayList<>();
+        for (String candidate : candidates) {
+            try {
+                JsonNode node = JSON.readTree(candidate);
+                String name = node.path("name").asText("");
+                if (!toolNames.contains(name)) {
+                    continue;
+                }
+                Map<String, Object> arguments = new LinkedHashMap<>();
+                JsonNode args = node.has("arguments") ? node.get("arguments") : node.path("parameters");
+                if (args.isTextual()) {
+                    args = JSON.readTree(args.asText());
+                }
+                args.fields().forEachRemaining(entry -> {
+                    Object value = plain(entry.getValue());
+                    if (value != null) {
+                        arguments.put(entry.getKey(), value);
+                    }
+                });
+                calls.add(new ToolInvocation(UUID.randomUUID().toString(), name, arguments));
+            } catch (com.fasterxml.jackson.core.JsonProcessingException | RuntimeException e) {
+                // Không phải JSON hợp lệ: coi là chữ thường của mô hình.
+            }
+        }
+        return calls;
+    }
+
     static Object plain(JsonNode value) {
         if (value == null || value.isNull() || value.isMissingNode()) {
             return null;

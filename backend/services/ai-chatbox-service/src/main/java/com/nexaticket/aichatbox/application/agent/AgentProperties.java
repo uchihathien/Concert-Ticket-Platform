@@ -38,7 +38,7 @@ public record AgentProperties(
 
     public AgentProperties {
         if (model == null || model.isBlank()) {
-            model = "claude-opus-5";
+            model = "claude-haiku-5-5";
         }
         if (maxToolIterations <= 0) {
             maxToolIterations = 4;

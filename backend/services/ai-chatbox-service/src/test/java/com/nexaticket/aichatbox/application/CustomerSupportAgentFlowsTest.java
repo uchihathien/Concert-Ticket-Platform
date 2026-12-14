@@ -597,13 +597,15 @@ class CustomerSupportAgentFlowsTest {
                 "tra danh mục không ra gì mà câu trả lời vẫn có ngày/giá thì bị thay bằng câu nói thật và lịch sử không giữ câu bịa")
         void chan_cau_tra_loi_khong_co_nguon() {
             foundEvents = List.of();
+            // Mô hình cứng đầu: viết lại y nguyên sau lời nhắc của chốt chặn giá (UNSOURCED_PRICE).
             llm.tool(SupportAgentTools.FIND_EVENTS, Map.of("query", "Rồng Vàng"))
+                    .answer("Đêm Rồng Vàng diễn lúc 20:00 ngày 5/12, vé từ 500.000đ.")
                     .answer("Đêm Rồng Vàng diễn lúc 20:00 ngày 5/12, vé từ 500.000đ.");
 
             AgentReply reply = agent.executeAgentProcess(sessionId, userId, "Đêm Rồng Vàng khi nào diễn");
 
             assertThat(reply.answer())
-                    .contains("chưa thấy sự kiện này")
+                    .contains("chưa tra được")
                     .doesNotContain("20:00")
                     .doesNotContain("500.000");
             assertThat(transcript().get(1).content()).doesNotContain("500.000");
@@ -622,7 +624,8 @@ class CustomerSupportAgentFlowsTest {
                     .contains("450.000đ")
                     .contains("Xem chỗ và mua vé:")
                     .contains("/events/dem-nhac-trinh")
-                    .contains("/events/kich-noi");
+                    // Câu trả lời chỉ nêu đêm nhạc Trịnh: không mời mua thứ nó không nhắc tới.
+                    .doesNotContain("/events/kich-noi");
             assertThat(reply.toolsUsed()).containsExactly(SupportAgentTools.FIND_EVENTS);
             assertThat(transcript().get(1).content()).contains("/events/dem-nhac-trinh");
         }

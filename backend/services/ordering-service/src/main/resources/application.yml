@@ -55,6 +55,9 @@ nexaticket:
     # Han cho MOI loi goi noi bo. Ngan la co y: khach dang cho man hinh, va retry
     # trong luong dong bo se vuot ngan sach thoi gian cua ho.
     remote-timeout: 2s
+    # Riêng lời gọi mở payment intent: payment-service gọi tiếp payOS (connect 3s + read 10s),
+    # nên hạn phải dài hơn tổng đó — 2s làm checkout hỏng mỗi khi payOS chậm hơn 2 giây.
+    payment-timeout: ${ORDERING_PAYMENT_TIMEOUT:15s}
     services:
       inventory-url: ${INVENTORY_URL:http://localhost:8092}
       catalog-url: ${CATALOG_URL:http://localhost:8091}

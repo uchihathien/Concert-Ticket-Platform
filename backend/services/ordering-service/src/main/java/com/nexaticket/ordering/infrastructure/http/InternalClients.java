@@ -40,7 +40,8 @@ public class InternalClients {
 
     @Bean
     public RestClient paymentClient(OrderingProperties properties, RestClient.Builder builder) {
-        return build(builder, paymentUrl, properties.remoteTimeout());
+        // Payment gọi tiếp ra payOS qua Internet: hạn riêng, dài hơn hạn payOS của payment-service.
+        return build(builder, paymentUrl, properties.paymentTimeout());
     }
 
     // Builder ĐƯỢC TIÊM, không phải RestClient.builder() tĩnh: chỉ bản này mang theo correlation
