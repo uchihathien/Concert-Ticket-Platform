@@ -77,7 +77,13 @@ public enum CatalogErrorCode implements ErrorCode {
      * vụ. Phân biệt đó quan trọng với ordering-service — nó dùng chính mã này để biết đây là câu
      * trả lời dứt khoát của Catalog, khác hẳn một cái 404 vì gọi nhầm đường dẫn.
      */
-    PROMOTION_INVALID(422);
+    PROMOTION_INVALID(422),
+
+    // --- Quản lý mã khuyến mãi -------------------------------------------
+
+    PROMOTION_NOT_FOUND(404),
+    /** Tổ chức đã có mã trùng tên. Hai tổ chức khác nhau thì được trùng. */
+    PROMOTION_CODE_TAKEN(409);
 
     private final int status;
 

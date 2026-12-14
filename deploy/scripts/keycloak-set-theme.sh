@@ -13,7 +13,8 @@
 #      ngôn ngữ mặc định. Link "Quên mật khẩu?" và link trong email mời không mang được
 #      `ui_locales`, nên máy để tiếng Anh sẽ thấy trang tiếng Anh. Muốn mở lại tiếng Anh thì đặt
 #      SUPPORTED_LOCALES='["vi","en"]'.
-#   3. Client: gán `login_theme=nexaticket-lime` cho các client tông xanh chanh. Client nào chưa có
+#   3. Client: gán `login_theme=nexaticket` cho các client từng mang theme xanh chanh cũ (bản cũ của
+#      script gán `nexaticket-lime`, theme này đã bỏ). Client nào chưa có
 #      trên realm thì BỎ QUA và cảnh báo — script này không tạo client.
 #   4. In lại cấu hình để đối chiếu.
 #
@@ -29,22 +30,22 @@ set -euo pipefail
 KC="${KC:-nexaticket-prod-keycloak-1}"
 REALM="${REALM:-nexaticket}"
 LOGIN_THEME="${LOGIN_THEME:-nexaticket}"
-LIME_THEME="${LIME_THEME:-nexaticket-lime}"
 SUPPORTED_LOCALES="${SUPPORTED_LOCALES:-[\"vi\"]}"
-# Ba client dùng tông xanh chanh: app mobile khách, app mobile nhân viên/ban tổ chức, web Tổ chức.
-LIME_CLIENTS="${LIME_CLIENTS:-mobile-customer mobile-staff web-admin}"
+# Cả hệ thống một tông (Framer đen/trắng như web khách). Ba client này từng được gán theme
+# `nexaticket-lime` (đã bỏ) — gán TƯỜNG MINH về theme chính, vì realm đang chạy vẫn giữ giá trị cũ.
+MAIN_CLIENTS="${MAIN_CLIENTS:-mobile-customer mobile-staff web-admin}"
 
 kc() { docker exec "$KC" /opt/keycloak/bin/kcadm.sh "$@"; }
 
 echo "==> Kiểm tra thư mục theme trong container $KC"
-for theme in "$LOGIN_THEME" "$LIME_THEME"; do
+for theme in "$LOGIN_THEME"; do
   if ! docker exec "$KC" test -f "/opt/keycloak/themes/$theme/login/theme.properties"; then
     echo "Không thấy theme '$theme' trong /opt/keycloak/themes. Đã mount deploy/keycloak/themes và" >&2
     echo "tạo lại container chưa? (docker compose ... up -d --force-recreate keycloak)" >&2
     exit 1
   fi
 done
-echo "    có đủ $LOGIN_THEME và $LIME_THEME"
+echo "    có $LOGIN_THEME"
 
 echo "==> Đăng nhập admin Keycloak"
 # Production nghe ở 8080 trong container, bản dev đặt KC_HTTP_PORT=8081. Thử lần lượt thay vì bắt
@@ -68,22 +69,17 @@ kc update "realms/$REALM" \
   -s "supportedLocales=$SUPPORTED_LOCALES" \
   -s defaultLocale=vi
 
-echo "==> Client tông xanh chanh: login_theme=$LIME_THEME"
-for client_id in $LIME_CLIENTS; do
+echo "==> Client tông Framer: login_theme=$LOGIN_THEME"
+for client_id in $MAIN_CLIENTS; do
   id="$(kc get clients -r "$REALM" -q "clientId=$client_id" --fields id --format csv --noquotes 2>/dev/null | head -1 || true)"
-  if [ -z "$id" ]; then
-    echo "    CẢNH BÁO: chưa có client $client_id trên realm $REALM — bỏ qua, không tạo mới" >&2
-    continue
-  fi
-  # `kcadm update` đọc bản hiện tại rồi trộn thuộc tính vào, nên các attribute khác của client
-  # (PKCE, post logout redirect…) giữ nguyên.
-  kc update "clients/$id" -r "$REALM" -s "attributes.login_theme=$LIME_THEME"
+  [ -n "$id" ] || { echo "    CẢNH BÁO: chưa có client $client_id — bỏ qua" >&2; continue; }
+  kc update "clients/$id" -r "$REALM" -s "attributes.login_theme=$LOGIN_THEME"
   echo "    $client_id ($id)"
 done
 
 echo "==> Cấu hình hiện tại:"
 kc get "realms/$REALM" --fields loginTheme,internationalizationEnabled,supportedLocales,defaultLocale --format json | sed 's/^/    /'; echo
-for client_id in $LIME_CLIENTS; do
+for client_id in $MAIN_CLIENTS; do
   # Cú pháp lọc trường lồng của kcadm là `attributes(login_theme)`, không phải dấu chấm.
   kc get clients -r "$REALM" -q "clientId=$client_id" --fields 'clientId,attributes(login_theme)' --format json 2>/dev/null \
     | tr -d '\n ' | sed 's/^/    /'; echo

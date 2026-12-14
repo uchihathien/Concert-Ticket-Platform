@@ -3,7 +3,9 @@ package com.nexaticket.catalog.application.query;
 
 import com.nexaticket.catalog.application.CatalogErrorCode;
 import com.nexaticket.catalog.application.CatalogProperties;
+import com.nexaticket.catalog.domain.model.Promotion;
 import com.nexaticket.platform.web.error.ApiException;
+import java.time.Clock;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 
@@ -19,27 +21,43 @@ import org.springframework.stereotype.Service;
  * lệ (custodial-funds.md §N1). Khi có hợp đồng riêng theo tổ chức thì chỗ đọc sẽ đổi, còn hợp đồng
  * với Ordering thì không — nó vẫn hỏi đúng một câu và nhận đúng hai con số.
  *
- * <p><b>Khuyến mãi chưa tồn tại.</b> Không có bảng, không có màn hình, không có mã nào được phát.
- * Nên mọi mã khách nhập vào đều không hợp lệ, và trả {@code PROMOTION_INVALID} là câu trả lời
- * <i>đúng</i> chứ không phải chỗ chưa làm xong: im lặng bỏ qua mã sẽ khiến khách tưởng đã được
- * giảm giá rồi thấy tổng tiền không đổi, và đó là kiểu lỗi khách gọi lên tổng đài.
+ * <p><b>Khuyến mãi</b>: mã được tìm theo tổ chức sở hữu suất diễn, nên mã của tổ chức khác không
+ * bao giờ khớp. Mã sai hay không thoả điều kiện trả {@code PROMOTION_INVALID} kèm lý do tiếng Việt —
+ * im lặng bỏ qua mã sẽ khiến khách tưởng đã được giảm rồi thấy tổng tiền không đổi.
+ *
+ * <p>Giới hạn lượt dùng <b>không</b> kiểm ở đây: Catalog không biết đã có bao nhiêu đơn. Nó trả
+ * {@code promotionId} cùng hai giới hạn, và Ordering kiểm khi ghi đơn — trong cùng transaction với
+ * việc ghi, dưới khoá theo mã, để hai khách cùng giành lượt cuối không cùng lọt.
  */
 @Service
 public class PricingQuery {
 
     private final CatalogQueries queries;
     private final CatalogProperties properties;
+    private final PromotionLookup promotions;
+    private final Clock clock;
 
-    public PricingQuery(CatalogQueries queries, CatalogProperties properties) {
+    public PricingQuery(CatalogQueries queries, CatalogProperties properties, PromotionLookup promotions, Clock clock) {
         this.queries = queries;
         this.properties = properties;
+        this.promotions = promotions;
+        this.clock = clock;
     }
 
     /**
      * @param commissionBps điểm cơ bản, 500 = 5%
      * @param discountVnd giảm giá cho cả đơn; Ordering tự chia xuống từng dòng
+     * @param promotion mã đã áp, null khi không dùng mã
      */
-    public record Pricing(int commissionBps, long discountVnd) {}
+    public record Pricing(int commissionBps, long discountVnd, AppliedPromotion promotion) {
+
+        public Pricing(int commissionBps, long discountVnd) {
+            this(commissionBps, discountVnd, null);
+        }
+    }
+
+    /** Thứ Ordering cần để kiểm lượt dùng khi ghi đơn. Giới hạn null là không giới hạn. */
+    public record AppliedPromotion(UUID promotionId, String code, Integer usageLimit, Integer perCustomerLimit) {}
 
     public Pricing resolve(UUID eventSessionId, String promotionCode, long subtotalVnd) {
         if (subtotalVnd < 0) {
@@ -47,12 +65,30 @@ public class PricingQuery {
                     com.nexaticket.platform.web.error.ErrorCode.Common.VALIDATION_FAILED,
                     "Tạm tính không được âm: " + subtotalVnd);
         }
-        if (!queries.sessionExists(eventSessionId)) {
-            throw new ApiException(CatalogErrorCode.SESSION_NOT_FOUND, "Event session not found");
+        if (promotionCode == null || promotionCode.isBlank()) {
+            if (!queries.sessionExists(eventSessionId)) {
+                throw new ApiException(CatalogErrorCode.SESSION_NOT_FOUND, "Event session not found");
+            }
+            return new Pricing(properties.commissionBps(), 0L);
         }
-        if (promotionCode != null && !promotionCode.isBlank()) {
-            throw new ApiException(CatalogErrorCode.PROMOTION_INVALID, "Promotion code is not valid for this session");
+        PromotionLookup.SessionOwner owner = promotions
+                .ownerOfSession(eventSessionId)
+                .orElseThrow(() -> new ApiException(CatalogErrorCode.SESSION_NOT_FOUND, "Event session not found"));
+        Promotion promotion = promotions
+                .findByCode(owner.organizationId(), promotionCode)
+                .orElseThrow(() -> invalid("Mã khuyến mãi không tồn tại"));
+        Promotion.Application applied = promotion.apply(owner.eventId(), subtotalVnd, clock.instant());
+        if (!applied.accepted()) {
+            throw invalid(applied.rejection().message());
         }
-        return new Pricing(properties.commissionBps(), 0L);
+        Promotion.Terms terms = promotion.terms();
+        return new Pricing(
+                properties.commissionBps(),
+                applied.discountVnd(),
+                new AppliedPromotion(promotion.id(), terms.code(), terms.usageLimit(), terms.perCustomerLimit()));
+    }
+
+    private static ApiException invalid(String reason) {
+        return new ApiException(CatalogErrorCode.PROMOTION_INVALID, reason);
     }
 }

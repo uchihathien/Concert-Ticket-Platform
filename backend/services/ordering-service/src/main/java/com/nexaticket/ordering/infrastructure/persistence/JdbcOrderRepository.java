@@ -227,4 +227,30 @@ public class JdbcOrderRepository implements OrderRepository {
                         rs.getInt("commission_bps")),
                 orderId);
     }
+
+    @Override
+    public void lockPromotion(UUID promotionId) {
+        // Khoá cấp transaction, tự nhả khi commit/rollback. Băm UUID ra bigint: va chạm chỉ làm hai
+        // mã khác nhau đợi nhau một chút, không làm sai số đếm.
+        jdbc.query("SELECT pg_advisory_xact_lock(hashtextextended(?, 0))", rs -> null, promotionId.toString());
+    }
+
+    @Override
+    public int countPromotionUses(UUID promotionId, UUID userId) {
+        String sql =
+                """
+                SELECT count(*) FROM orders
+                 WHERE promotion_id = ?
+                   AND status IN ('AWAITING_PAYMENT', 'PAID', 'MANUAL_REVIEW')
+                """;
+        Integer count = userId == null
+                ? jdbc.queryForObject(sql, Integer.class, promotionId)
+                : jdbc.queryForObject(sql + " AND user_id = ?", Integer.class, promotionId, userId);
+        return count == null ? 0 : count;
+    }
+
+    @Override
+    public void attachPromotion(UUID orderId, UUID promotionId) {
+        jdbc.update("UPDATE orders SET promotion_id = ? WHERE id = ?", promotionId, orderId);
+    }
 }

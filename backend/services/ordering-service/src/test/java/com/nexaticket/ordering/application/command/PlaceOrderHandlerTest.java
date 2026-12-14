@@ -90,6 +90,12 @@ class PlaceOrderHandlerTest {
         when(payments.openIntent(any(), any(), anyLong(), any())).thenReturn(intent("NT1000001"));
     }
 
+    private static final UUID PROMOTION_ID = UUID.fromString("00000000-0000-4000-a000-00000000be11");
+
+    private static PricingPort.AppliedPromotion promotion(Integer usageLimit, Integer perCustomerLimit) {
+        return new PricingPort.AppliedPromotion(PROMOTION_ID, "SALE", usageLimit, perCustomerLimit);
+    }
+
     private PlaceOrderHandler.Command command(String promotionCode) {
         return new PlaceOrderHandler.Command(holdId, userId, promotionCode);
     }
@@ -125,7 +131,8 @@ class PlaceOrderHandlerTest {
         @Test
         @DisplayName("Giá lấy từ Inventory, giảm giá từ Catalog; số tiền mở link = tổng server tự tính")
         void gia_tinh_o_server() {
-            when(pricing.resolve(sessionId, "SALE", 3_000_000L)).thenReturn(new PricingPort.Pricing(500, 300_000));
+            when(pricing.resolve(sessionId, "SALE", 3_000_000L))
+                    .thenReturn(new PricingPort.Pricing(500, 300_000, promotion(null, null)));
 
             PlaceOrderHandler.Result result = handler.handle(command("SALE"));
 
@@ -143,6 +150,7 @@ class PlaceOrderHandlerTest {
             assertThat(saved.holdId()).isEqualTo(holdId);
             assertThat(saved.eventId()).isEqualTo(eventId);
             assertThat(saved.promotionCode()).isEqualTo("SALE");
+            verify(orders).attachPromotion(saved.id(), PROMOTION_ID);
             assertThat(saved.commission().amountVnd()).isEqualTo(135_000L); // 5% của 2.700.000
             verify(outbox).orderCreated(saved);
             assertThat(sagas.last().status()).isEqualTo(SagaStatus.COMPLETED);
@@ -204,6 +212,79 @@ class PlaceOrderHandlerTest {
             assertThat(savedOrder().items())
                     .allSatisfy(i -> assertThat(i.discount().amountVnd())
                             .isLessThanOrEqualTo(i.unitPrice().amountVnd()));
+        }
+    }
+
+    @Nested
+    @DisplayName("Lượt dùng mã khuyến mãi")
+    class PromotionUsage {
+
+        @Test
+        @DisplayName("Mã chuẩn hoá từ Catalog được ghi vào đơn, không phải chữ khách gõ")
+        void ghi_ma_chuan_hoa() {
+            when(pricing.resolve(sessionId, " sale ", 3_000_000L))
+                    .thenReturn(new PricingPort.Pricing(500, 300_000, promotion(null, null)));
+
+            handler.handle(command(" sale "));
+
+            assertThat(savedOrder().promotionCode()).isEqualTo("SALE");
+        }
+
+        @Test
+        @DisplayName("Hết tổng lượt: khoá theo mã rồi đếm, 422 PROMOTION_INVALID, bù trừ, không ghi đơn")
+        void het_tong_luot() {
+            when(pricing.resolve(sessionId, "SALE", 3_000_000L))
+                    .thenReturn(new PricingPort.Pricing(500, 300_000, promotion(100, null)));
+            when(orders.countPromotionUses(PROMOTION_ID, null)).thenReturn(100);
+
+            assertThatThrownBy(() -> handler.handle(command("SALE")))
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(OrderingErrorCode.PROMOTION_INVALID))
+                    .hasMessageContaining("hết lượt");
+
+            InOrder order = inOrder(orders);
+            order.verify(orders).lockPromotion(PROMOTION_ID);
+            order.verify(orders).countPromotionUses(PROMOTION_ID, null);
+            verify(orders, never()).save(any());
+            verify(payments).cancelIntent(any());
+            verify(inventory).cancelReservation(any());
+            assertThat(sagas.last().status()).isEqualTo(SagaStatus.COMPENSATED);
+        }
+
+        @Test
+        @DisplayName("Hết lượt của riêng khách: từ chối dù tổng lượt còn")
+        void het_luot_moi_khach() {
+            when(pricing.resolve(sessionId, "SALE", 3_000_000L))
+                    .thenReturn(new PricingPort.Pricing(500, 300_000, promotion(100, 1)));
+            when(orders.countPromotionUses(PROMOTION_ID, null)).thenReturn(5);
+            when(orders.countPromotionUses(PROMOTION_ID, userId)).thenReturn(1);
+
+            assertThatThrownBy(() -> handler.handle(command("SALE")))
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(OrderingErrorCode.PROMOTION_INVALID));
+            verify(orders, never()).save(any());
+        }
+
+        @Test
+        @DisplayName("Còn lượt: ghi đơn và gắn promotion_id")
+        void con_luot() {
+            when(pricing.resolve(sessionId, "SALE", 3_000_000L))
+                    .thenReturn(new PricingPort.Pricing(500, 300_000, promotion(100, 2)));
+            when(orders.countPromotionUses(PROMOTION_ID, null)).thenReturn(99);
+            when(orders.countPromotionUses(PROMOTION_ID, userId)).thenReturn(1);
+
+            PlaceOrderHandler.Result result = handler.handle(command("SALE"));
+
+            assertThat(result.totalVnd()).isEqualTo(2_700_000L);
+            verify(orders).attachPromotion(result.orderId(), PROMOTION_ID);
+        }
+
+        @Test
+        @DisplayName("Không dùng mã: không khoá, không đếm")
+        void khong_dung_ma() {
+            handler.handle(command(null));
+
+            verify(orders, never()).lockPromotion(any());
+            verify(orders, never()).countPromotionUses(any(), any());
+            verify(orders, never()).attachPromotion(any(), any());
         }
     }
 
