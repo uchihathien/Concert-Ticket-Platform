@@ -34,7 +34,48 @@ from tb_common import DATA_DIR, IMPORTED_JSON, NORMALIZED_JSON, load_json, save_
 VN = timezone(timedelta(hours=7))
 
 
+def find_seated_venue(venues: list[dict], venue: dict) -> dict | None:
+    """Địa điểm cùng tên đã mang ĐÚNG sơ đồ ngồi này (cùng mã khu, toàn khu NGỒI) — lần nhập trước
+    hoặc sự kiện trước trong cùng lô đã dựng nó. Địa điểm cùng tên mà còn khu đứng cũ thì không dùng."""
+    from normalize import venue_key
+
+    wanted = {zone["zoneCode"] for zone in venue["layout"]["zones"]}
+    for candidate in venues:
+        zones = candidate.get("zones") or []
+        if (
+            venue_key(candidate["name"], candidate["city"]) == venue["key"]
+            and {z["zoneCode"] for z in zones} == wanted
+            and all(z.get("kind") == "SEATED" for z in zones)
+        ):
+            return candidate
+    return None
+
+
+def create_seated_venue(api: NexaApi, venues: list[dict], venue: dict) -> dict:
+    """Địa điểm mới + cả sơ đồ trong một lệnh PUT. Catalog chỉ cho thay sơ đồ khi địa điểm chưa có
+    sự kiện nào từng lên bán, nên sơ đồ ngồi luôn đi cùng một địa điểm MỚI tạo."""
+    created = api.call(
+        "POST",
+        api.org("/venues"),
+        {"name": venue["name"], "city": venue["city"], "address": venue["address"]},
+        idempotent=True,
+    )
+    layout = venue["layout"]
+    result = api.call(
+        "PUT",
+        api.org(f"/venues/{created['id']}/zones"),
+        {"stage": layout["stage"], "zones": layout["zones"]},
+    )
+    seated = result["venue"]
+    venues.append(seated)
+    seats = sum(z["rowCount"] * z["seatsPerRow"] for z in layout["zones"])
+    print(f"    + địa điểm {seated['name']} ({seated['city']}) — sơ đồ ngồi {len(layout['zones'])} khu, {seats} ghế")
+    return seated
+
+
 def find_venue(venues: list[dict], venue: dict) -> dict | None:
+    if venue.get("layout"):
+        return find_seated_venue(venues, venue)
     if venue.get("existingVenueId"):
         match = next((v for v in venues if v["id"] == venue["existingVenueId"]), None)
         if match:
@@ -76,7 +117,9 @@ def import_one(api: NexaApi, venues: list[dict], item: dict, now: datetime) -> d
 
     # 1. địa điểm
     venue = find_venue(venues, item["venue"])
-    if venue is None:
+    if venue is None and item["venue"].get("layout"):
+        venue = create_seated_venue(api, venues, item["venue"])
+    elif venue is None:
         venue = api.call(
             "POST",
             api.org("/venues"),
@@ -194,9 +237,11 @@ def run_import(dry_run: bool) -> int:
             print(
                 f"    địa điểm: {item['venue']['name']} ({item['venue']['city']}) — "
                 + ("DÙNG LẠI" if venue else "TẠO MỚI")
+                + (" · sơ đồ ghế ngồi" if item["venue"].get("layout") else "")
             )
             for zone in item["zones"]:
-                action = "dùng lại khu" if zone["zoneCode"] in existing_codes else "tạo khu đứng"
+                kind = "ngồi" if zone.get("kind") == "SEATED" else "đứng"
+                action = "dùng lại khu" if zone["zoneCode"] in existing_codes else f"tạo khu {kind}"
                 print(
                     f"    {action} {zone['zoneCode']:<16} {zone['capacity']:>4} chỗ · hạng vé "
                     f"\"{zone['ticketType']['name']}\" {zone['ticketType']['priceVnd']:,}đ".replace(",", ".")
@@ -241,7 +286,7 @@ def run_import(dry_run: bool) -> int:
     return 0 if failed == 0 else 2
 
 
-def run_clean(dry_run: bool) -> int:
+def run_clean(dry_run: bool, seated_only: bool = False) -> int:
     """Gỡ những sự kiện đã nhập.
 
     API của catalog chỉ XOÁ được bản nháp chưa từng lên bán (`DELETE /events/{id}`). Sự kiện đã
@@ -252,8 +297,12 @@ def run_clean(dry_run: bool) -> int:
     if not imported:
         print("Không có gì để dọn (data/imported.json trống).")
         return 0
+    if seated_only:
+        seated_urls = {item["sourceUrl"] for item in load_json(NORMALIZED_JSON, []) if item["venue"].get("layout")}
+        imported = {url: record for url, record in imported.items() if url in seated_urls}
+        print(f"Chỉ gỡ {len(imported)} sự kiện ở địa điểm có sơ đồ ghế ngồi (để nhập lại với sơ đồ mới).")
     api = NexaApi()
-    remaining = dict(imported)
+    remaining = dict(load_json(IMPORTED_JSON, {}))
     for source_url, record in imported.items():
         event_id = record["eventId"]
         print(f"● {record['title']} ({event_id})")
@@ -287,8 +336,13 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--dry-run", action="store_true", help="chỉ in những việc sẽ làm, không gọi API ghi")
     parser.add_argument("--clean", action="store_true", help="gỡ các sự kiện đã nhập theo data/imported.json")
+    parser.add_argument(
+        "--chi-ghe-ngoi",
+        action="store_true",
+        help="với --clean: chỉ gỡ sự kiện ở địa điểm mà normalize.py dựng sơ đồ ghế ngồi",
+    )
     args = parser.parse_args()
-    return run_clean(args.dry_run) if args.clean else run_import(args.dry_run)
+    return run_clean(args.dry_run, args.chi_ghe_ngoi) if args.clean else run_import(args.dry_run)
 
 
 if __name__ == "__main__":
