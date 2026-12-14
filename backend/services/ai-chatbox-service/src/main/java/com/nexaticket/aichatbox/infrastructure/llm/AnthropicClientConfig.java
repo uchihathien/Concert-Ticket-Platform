@@ -22,8 +22,11 @@ public class AnthropicClientConfig {
         if (properties.apiKey() == null || properties.apiKey().isBlank()) {
             throw new IllegalStateException("Thiếu nexaticket.aichatbox.anthropic.api-key (biến ANTHROPIC_API_KEY)");
         }
-        return AnthropicOkHttpClient.builder()
-                .apiKey(properties.apiKey())
+        AnthropicOkHttpClient.Builder builder = AnthropicOkHttpClient.builder();
+        if (properties.baseUrl() != null) {
+            builder.baseUrl(properties.baseUrl());
+        }
+        return builder.apiKey(properties.apiKey())
                 .timeout(properties.timeout())
                 // Tường minh: mặc định của SDK (2) nhân ba thời gian xấu nhất của mỗi lời gọi mà
                 // ngân sách của lượt chat không thấy.

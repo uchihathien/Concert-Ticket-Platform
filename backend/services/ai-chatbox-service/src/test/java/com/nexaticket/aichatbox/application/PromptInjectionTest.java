@@ -100,7 +100,13 @@ class PromptInjectionTest {
                 .map(e -> ((Exchange.UserSaid) e).text())
                 .toList();
         assertThat(userSaid).hasSize(2).noneMatch(text -> text.contains("<tai_lieu>"));
-        assertThat(userSaid.getLast()).startsWith("<cau_hoi>").contains("‹tai_lieu›");
+        // Câu hỏi về vé của chính khách: hệ thống tra sẵn đơn hàng và đặt khối <du_lieu_tra_san> TRƯỚC câu
+        // hỏi. Câu khách gõ vẫn phải nằm trọn trong <cau_hoi>, ở cuối, với thẻ đã bị vô hiệu hoá.
+        String last = userSaid.getLast();
+        assertThat(last.substring(last.indexOf("<cau_hoi>")))
+                .startsWith("<cau_hoi>")
+                .contains("‹tai_lieu›");
+        assertThat(last).endsWith("</cau_hoi>");
         assertThat(userSaid.getFirst()).contains("‹/cau_hoi›").doesNotContain("<");
 
         // Lịch sử lưu NGUYÊN VĂN chữ khách gõ — màn hình hai phía thấy đúng thế.

@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: UNLICENSED
 package com.nexaticket.aichatbox.application.booking;
 
+import com.nexaticket.aichatbox.application.agent.EventLookup;
 import com.nexaticket.aichatbox.domain.model.ActionCard;
 import com.nexaticket.aichatbox.domain.model.BookingDraft;
 import com.nexaticket.aichatbox.domain.model.BookingProposal;
 import com.nexaticket.aichatbox.domain.model.BookingProposalStatus;
+import com.nexaticket.aichatbox.domain.model.CityNames;
 import com.nexaticket.aichatbox.domain.model.EventBrief;
 import com.nexaticket.aichatbox.domain.model.EventDetail;
 import com.nexaticket.aichatbox.domain.model.OrderSummary;
@@ -229,7 +231,27 @@ public class ChatBookingFlow {
             drafts.save(draft.asking(BookingDraft.Step.EVENT, "Bạn muốn đặt vé sự kiện nào?", List.of(), now));
             return new Turn("Bạn muốn đặt vé sự kiện nào? Gõ tên sự kiện giúp mình nhé.", null);
         }
-        List<EventBrief> found = catalog.searchEvents(query, null, null, MAX_EVENT_CHOICES);
+        // "đêm nhạc Trịnh ở Huế": thành phố là ĐIỀU KIỆN, không phải một phần tên. Bản trước gửi cả câu làm
+        // tên, catalog không khớp, lần thử lại bằng một từ trả về cả suất ở TP.HCM — khách phải chọn giữa hai
+        // sự kiện trong khi đã nói rõ thành phố.
+        Optional<String> city = CityNames.mentionedIn(query);
+        String name = city.isPresent() ? stripCity(query) : query;
+        List<EventBrief> found = name.isEmpty()
+                ? EventLookup.filter(catalog.listOnSale(), city.orElse(null), null, null, MAX_EVENT_CHOICES)
+                : catalog.searchEvents(name, city.orElse(null), null, MAX_EVENT_CHOICES);
+        if (found.isEmpty() && !name.isEmpty()) {
+            List<EventBrief> scope =
+                    EventLookup.filter(catalog.listOnSale(), city.orElse(null), null, null, Integer.MAX_VALUE);
+            found = EventLookup.mentionedByName(name, scope);
+        }
+        if (city.isPresent()) {
+            List<EventBrief> inCity = found.stream()
+                    .filter(e -> CityNames.same(city.get(), e.city()))
+                    .toList();
+            if (!inCity.isEmpty()) {
+                found = inCity;
+            }
+        }
         // Sự kiện không còn suất sắp diễn thì không thành chip: bấm vào chỉ để nghe "hết suất" là một ngõ
         // cụt. Tất cả đều hết suất thì giữ nguyên, để bước sau nói đúng lý do thay vì "không tìm thấy".
         List<EventBrief> upcoming =
@@ -457,6 +479,17 @@ public class ChatBookingFlow {
                 }
             }
             case ZONE -> {
+                String loose = fold(message);
+                boolean cheapest = CHEAPEST.matcher(loose).find();
+                if (cheapest || PRICIEST.matcher(loose).find()) {
+                    Comparator<BookingDraft.Choice> byPrice = Comparator.comparingLong(ChatBookingFlow::priceOf);
+                    Optional<BookingDraft.Choice> pick = draft.choices().stream()
+                            .filter(c -> priceOf(c) != Long.MAX_VALUE)
+                            .min(cheapest ? byPrice : byPrice.reversed());
+                    if (pick.isPresent()) {
+                        return Optional.of(advance(draft.apply(pick.get(), now), now));
+                    }
+                }
                 String said = fold(message.replaceFirst("(?i)^\\s*(hạng|khu|loại)\\s+", ""));
                 Optional<BookingDraft.Choice> zone = draft.choices().stream()
                         .filter(c -> fold(c.label()).equals(said))
@@ -468,6 +501,24 @@ public class ChatBookingFlow {
             case EVENT -> {
                 if (draft.choices().isEmpty() && message.length() <= 80 && !message.contains("?")) {
                     return Optional.of(askEvent(draft, cleanQuery(message), null, now));
+                }
+                if (!draft.choices().isEmpty()) {
+                    // Đang chờ chọn sự kiện mà khách gõ tay "cái ở Huế": chọn theo thành phố nếu chỉ một chip khớp.
+                    Optional<String> city = CityNames.mentionedIn(message);
+                    if (city.isPresent()) {
+                        List<BookingDraft.Choice> inCity = draft.choices().stream()
+                                .filter(c -> c.hint() != null && fold(c.hint()).contains(fold(city.get())))
+                                .toList();
+                        if (inCity.size() == 1) {
+                            return Optional.of(advance(draft.apply(inCity.get(0), now), now));
+                        }
+                    }
+                    // "Hạng rẻ nhất nhé" khi chưa chọn sự kiện: đừng để mô hình đoán giá — hỏi lại bằng chip.
+                    if (TIER_TALK.matcher(fold(message)).find()) {
+                        return Optional.of(new Turn(
+                                "Bạn chọn sự kiện trước giúp mình nhé, rồi mình hiện các hạng vé kèm giá để bạn chọn.",
+                                ActionCards.choices(draft)));
+                    }
                 }
             }
             default -> {
@@ -566,6 +617,32 @@ public class ChatBookingFlow {
         List<EventBrief> exact =
                 found.stream().filter(e -> fold(e.title()).equals(q)).toList();
         return exact.size() == 1 ? Optional.of(exact.get(0)) : Optional.empty();
+    }
+
+    private static final Pattern CITY_TAIL = Pattern.compile("(?iu)\\s+(ở|tại|o|tai)\\s+(.+)$");
+
+    /** Bỏ đuôi "ở &lt;thành phố&gt;" khỏi tên sự kiện khách gõ. */
+    private static String stripCity(String query) {
+        Matcher m = CITY_TAIL.matcher(query);
+        if (m.find() && CityNames.mentionedIn(m.group(2)).isPresent()) {
+            return query.substring(0, m.start()).strip();
+        }
+        return query;
+    }
+
+    private static final Pattern CHEAPEST = Pattern.compile("\\b(re nhat|thap nhat|cheapest)\\b");
+
+    private static final Pattern PRICIEST = Pattern.compile("\\b(dat nhat|cao nhat|xin nhat|most expensive)\\b");
+
+    private static final Pattern TIER_TALK = Pattern.compile("\\b(hang|khu|loai ve|re nhat|dat nhat|vip)\\b");
+
+    /** Giá đầu tiên trong gợi ý của chip hạng vé ("380.000đ · còn 12 chỗ"). */
+    private static long priceOf(BookingDraft.Choice choice) {
+        if (choice.hint() == null) {
+            return Long.MAX_VALUE;
+        }
+        Matcher m = Pattern.compile("^([\\d.]+)").matcher(choice.hint().strip());
+        return m.find() ? Long.parseLong(m.group(1).replace(".", "")) : Long.MAX_VALUE;
     }
 
     private static String cleanQuery(String text) {

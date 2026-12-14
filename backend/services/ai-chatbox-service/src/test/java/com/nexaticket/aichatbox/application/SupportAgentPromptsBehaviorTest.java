@@ -139,6 +139,21 @@ class SupportAgentPromptsBehaviorTest {
         }
 
         @Test
+        @DisplayName("chỉ link sự kiện câu trả lời có nêu tên, kể cả khi tên bị rút gọn")
+        void chi_link_su_kien_duoc_neu() {
+            List<EventRef> found = List.of(
+                    new EventRef("kosmik", "KOSMIK LIVE CONCERT 2026 IN HANOI: HOMECOMING"),
+                    new EventRef("piano", "Piano Concert: Giai Điệu Phim Hoạt Hình"),
+                    new EventRef("raverse", "RAVERSE #4: BASSJACKERS | APLUS HANOI"));
+
+            String result = SupportAgentPrompts.withTicketLinks(
+                    "Dưới 500k có: Piano Concert: Giai điệu phim — từ 450.000đ; RAVERSE #4 Bassjackers — 499.000đ.",
+                    found);
+
+            assertThat(result).contains("/events/piano", "/events/raverse").doesNotContain("/events/kosmik");
+        }
+
+        @Test
         @DisplayName("tối đa 3 đường dẫn dù tra được nhiều hơn")
         void toi_da_ba() {
             List<EventRef> many = new java.util.ArrayList<>(events);

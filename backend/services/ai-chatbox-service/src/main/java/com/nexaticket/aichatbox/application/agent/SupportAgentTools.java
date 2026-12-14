@@ -65,7 +65,9 @@ public final class SupportAgentTools {
                             ToolSpec.Param.optionalString(
                                     "query",
                                     "Tên hoặc một phần tên sự kiện đúng như khách gõ, ví dụ \"đêm nhạc Trịnh\". "
-                                            + "Bỏ trống khi khách không nêu tên mà chỉ hỏi theo thành phố hoặc nhóm."),
+                                            + "Khách nêu một THỂ LOẠI hẹp hơn nhóm (kịch, hài, nhạc kịch, triển lãm, "
+                                            + "workshop, piano…) thì ghi đúng chữ đó vào đây, vì nhóm san-khau gộp cả "
+                                            + "kịch lẫn triển lãm. Bỏ trống khi khách chỉ hỏi theo thành phố hoặc nhóm."),
                             ToolSpec.Param.optionalString(
                                     "city",
                                     "Thành phố, chỉ điền khi khách NÓI RA, ví dụ \"Hà Nội\", \"Đà Nẵng\". "
@@ -73,7 +75,18 @@ public final class SupportAgentTools {
                             ToolSpec.Param.optionalString(
                                     "category",
                                     "Nhóm sự kiện, chỉ điền khi khách nói rõ. Các giá trị dùng được: "
-                                            + "nhac-song, san-khau, the-thao, hoi-thao."))),
+                                            + "nhac-song, san-khau, the-thao, hoi-thao."),
+                            ToolSpec.Param.optionalString(
+                                    "fromDate",
+                                    "Ngày đầu, dạng yyyy-MM-dd, chỉ điền khi khách hỏi theo thời gian "
+                                            + "(\"cuối tuần này\", \"tháng 12\"). Hôm nay ghi trong tin nhắn của hệ thống."),
+                            ToolSpec.Param.optionalString("toDate", "Ngày cuối, dạng yyyy-MM-dd, đi cùng fromDate."),
+                            new ToolSpec.Param(
+                                    "maxPrice",
+                                    "integer",
+                                    "Giá vé thấp nhất tối đa, tính bằng đồng, chỉ điền khi khách nêu ngân sách "
+                                            + "(\"dưới 300 nghìn\" là 300000).",
+                                    false))),
             new ToolSpec(
                     GET_EVENT_DETAILS,
                     """
@@ -87,9 +100,9 @@ public final class SupportAgentTools {
                     GET_ORDER_STATUS,
                     """
                     Tra trạng thái thanh toán, tổng tiền, hạn thanh toán và danh sách vé của MỘT đơn hàng \
-                    thuộc về chính người đang chat. Chỉ gọi khi khách đã cung cấp mã đơn hàng dạng UUID. \
-                    Nếu khách hỏi về đơn hàng nhưng chưa đưa mã, hãy gọi getCustomerProfileAndHistory \
-                    để xem các đơn gần nhất thay vì hỏi xin mã.""",
+                    thuộc về chính người đang chat, theo orderId lấy từ getCustomerProfileAndHistory. \
+                    Khách hỏi về đơn hàng mà chưa đưa mã thì gọi getCustomerProfileAndHistory — KHÔNG BAO \
+                    GIỜ hỏi khách mã UUID: khách chỉ biết số đơn, không biết mã nội bộ.""",
                     List.of(ToolSpec.Param.requiredString(
                             "orderId", "Mã đơn hàng dạng UUID, ví dụ 3fa85f64-5717-4562-b3fc-2c963f66afa6"))),
             new ToolSpec(
@@ -104,10 +117,12 @@ public final class SupportAgentTools {
             new ToolSpec(
                     GET_EVENT_RULES,
                     """
-                    Tra quy định của một sự kiện: giới hạn độ tuổi, vật phẩm được và không được mang vào, \
-                    giờ mở cửa, và chính sách hoàn vé. Chỉ gọi khi phần NGỮ CẢNH THAM KHẢO không trả lời \
-                    được câu hỏi và khách đang nói về một sự kiện cụ thể có mã UUID.""",
-                    List.of(ToolSpec.Param.requiredString("eventId", "Mã sự kiện dạng UUID"))),
+                    Tra quy định RIÊNG của một sự kiện: giới hạn độ tuổi, vật phẩm được và không được mang \
+                    vào, giờ mở cửa, và chính sách hoàn vé của sự kiện đó. Gọi khi khách hỏi những điều này \
+                    về một sự kiện cụ thể; dùng slug lấy từ findEvents.""",
+                    List.of(
+                            ToolSpec.Param.optionalString("slug", "Mã slug của sự kiện, từ findEvents"),
+                            ToolSpec.Param.optionalString("eventId", "Mã sự kiện dạng UUID, nếu đã có"))),
             new ToolSpec(
                     PROPOSE_BOOKING,
                     """

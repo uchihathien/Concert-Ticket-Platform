@@ -45,6 +45,14 @@ public interface CatalogClientPort {
     List<EventBrief> searchEvents(String query, String city, String category, int limit);
 
     /**
+     * Toàn bộ sự kiện đang bán (tối đa một trang lớn), để tự lọc theo ngày hoặc dò tên sự kiện khách
+     * nhắc tới trong câu. Mặc định dựa trên {@link #searchEvents} cho các bản giả trong test.
+     */
+    default List<EventBrief> listOnSale() {
+        return searchEvents(null, null, null, 8);
+    }
+
+    /**
      * @return {@link Optional#empty()} khi không có sự kiện nào mang slug ấy — không phải lỗi, mô
      *     hình thường tự dựng slug từ tên và đoán sai là chuyện bình thường
      * @throws RemoteCallException catalog-service quá hạn hoặc trả 5xx

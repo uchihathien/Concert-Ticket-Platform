@@ -111,8 +111,10 @@ nexaticket:
       embedding-gpu-layers: ${OLLAMA_EMBEDDING_GPU_LAYERS:0}
     agent:
       # Mô hình mặc định. Đổi model là đổi cả hành vi lẫn giá — nên nó nằm ở cấu hình, không nằm
-      # trong mã nguồn.
-      model: ${AGENT_MODEL:claude-opus-5}
+      # trong mã nguồn. Haiku 5.5: ~$0.0008 mỗi câu hỏi theo số token đo được (2 lời gọi, ~11k
+      # token vào, ~800 ra), rẻ hơn Opus ~40 lần — đủ cho trợ lý tra cứu có prefetch và chốt chặn.
+      # Cần chất lượng cao hơn thì đặt AGENT_MODEL=claude-sonnet-5-5 hoặc claude-opus-5-5.
+      model: ${AGENT_MODEL:claude-haiku-5-5}
       # Trần số vòng ReAct. Chốt chặn chi phí: mỗi vòng là một lần gọi API có tính tiền.
       max-tool-iterations: ${AGENT_MAX_TOOL_ITERATIONS:4}
       history-turns: ${AGENT_HISTORY_TURNS:10}
@@ -138,6 +140,9 @@ nexaticket:
       # anthropic. Với provider mặc định (local) thì cả khối này không được dựng, nên máy chưa có
       # khoá trả phí vẫn chạy được service.
       api-key: ${ANTHROPIC_API_KEY:}
+      # Trống = gọi thẳng api.anthropic.com. Đặt khi đi qua một cổng trung gian nói cùng định dạng
+      # Messages API (có hay không đuôi /v1 đều được).
+      base-url: ${ANTHROPIC_BASE_URL:}
       max-tokens: ${ANTHROPIC_MAX_TOKENS:8000}
       # low | medium | high | xhigh | max. Chat hỗ trợ thường đủ ở mức thấp; mỗi nấc cao hơn là
       # thêm token suy luận phải trả tiền cho từng câu hỏi.
