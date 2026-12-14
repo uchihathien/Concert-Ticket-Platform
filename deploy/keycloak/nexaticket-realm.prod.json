@@ -60,7 +60,7 @@
       "webOrigins": [],
       "attributes": {
         "pkce.code.challenge.method": "S256",
-        "login_theme": "nexaticket-lime"
+        "login_theme": "nexaticket"
       }
     },
     {
@@ -119,7 +119,7 @@
       "attributes": {
         "pkce.code.challenge.method": "S256",
         "post.logout.redirect.uris": "+##${WEB_ADMIN_URL}/##${WEB_ADMIN_URL}/login",
-        "login_theme": "nexaticket-lime"
+        "login_theme": "nexaticket"
       }
     },
     {

@@ -22,12 +22,6 @@
 <#if ntClientId == "" && ((url.loginAction)!'')?contains("client_id=")>
     <#assign ntClientId = url.loginAction?keep_after("client_id=")?keep_before("&")>
 </#if>
-<#--
-  Các client gán `login_theme=nexaticket-lime` — PHẢI khớp LIME_CLIENTS trong
-  deploy/scripts/keycloak-set-theme.sh. Chỉ dùng cho trường hợp ở trên; bình thường Keycloak tự
-  chọn theme theo client.
--->
-<#assign ntLimeClients = ["mobile-customer", "mobile-staff", "web-admin"]>
 <#if ntClientId?starts_with("web-admin")>
     <#assign ntAudience = "organizer">
 <#elseif ntClientId?starts_with("web-platform")>
@@ -63,10 +57,6 @@
         <#list properties.styles?split(' ') as style>
             <link href="${url.resourcesPath}/${style}" rel="stylesheet" />
         </#list>
-    </#if>
-    <#-- Trang đang render bằng theme đỏ cho một client xanh chanh (xem đầu file): nạp thêm bộ biến xanh chanh. -->
-    <#if ntLimeClients?seq_contains(ntClientId) && !(properties.styles!'')?contains("nexaticket-lime.css")>
-        <link href="${url.resourcesPath?keep_before_last('/')}/nexaticket-lime/css/nexaticket-lime.css" rel="stylesheet" />
     </#if>
     <#if properties.scripts?has_content>
         <#list properties.scripts?split(' ') as script>
