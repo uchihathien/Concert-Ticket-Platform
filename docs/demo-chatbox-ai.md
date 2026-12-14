@@ -196,9 +196,8 @@ cả stack — chọn một trong hai: `AI_PROVIDER=anthropic` (cần `ANTHROPIC
 cần Ollama) hoặc `OLLAMA_CHAT_MODEL=qwen2.5:3b-instruct` (~2,5 GB RAM, kém thông minh hơn).
 
 ```bash
-# 1. Hai repo, đúng nhánh (demo chạy trên nhánh Epic 6; Phase 1 ở feat/ai-chatbox-phase1)
+# 1. Hai repo (demo chạy trên nhánh main)
 git clone https://github.com/uchihathien/Concert-Ticket-Platform.git && cd Concert-Ticket-Platform
-git checkout fix/ai-chatbox-epic6
 git clone https://github.com/uchihathien/Concert-Ticket-Frontend.git frontend   # repo riêng, nằm ngoài git của backend
 
 # 2. Ollama chạy thẳng trên macOS (dùng GPU Metal), tải hai mô hình (~6 GB)
