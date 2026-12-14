@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 package com.nexaticket.aichatbox.infrastructure.http;
 
+import com.nexaticket.aichatbox.domain.model.CityNames;
 import com.nexaticket.aichatbox.domain.model.EventBrief;
 import com.nexaticket.aichatbox.domain.model.EventDetail;
 import com.nexaticket.aichatbox.domain.model.SessionEvent;
@@ -65,7 +66,10 @@ public class CatalogHttpAdapter implements CatalogClientPort {
      * là bộ lọc dùng chung với ô tìm kiếm của trang khách, nên đổi nó là đổi hành vi của cả hai.
      */
     @Override
-    public List<EventBrief> searchEvents(String query, String city, String category, int limit) {
+    public List<EventBrief> searchEvents(String query, String rawCity, String category, int limit) {
+        // Bộ lọc city của catalog so khớp đúng từng ký tự: "Sài Gòn", "tp hcm", "Hà nội" đều ra rỗng.
+        // Đổi về tên catalog lưu trước khi gọi — xem CityNames.
+        String city = CityNames.canonical(rawCity);
         List<EventBrief> found = searchOnce(query, city, category, limit);
         if (!found.isEmpty()) {
             return found;
@@ -90,11 +94,49 @@ public class CatalogHttpAdapter implements CatalogClientPort {
         return best == null || best.equals(query.trim()) ? null : best;
     }
 
+    /**
+     * Cỡ trang cho {@link #listOnSale()}. Catalog cắt {@code size} ở 60 nên xin to hơn cũng chỉ nhận
+     * 60 — phải đi hết các trang, nếu không trợ lý chỉ "thấy" 60 sự kiện đầu của danh mục.
+     */
+    private static final int ON_SALE_PAGE = 60;
+
+    /** Chặn trên số trang mỗi lần làm mới (600 sự kiện) — phòng catalog trả trang lặp vô hạn. */
+    private static final int ON_SALE_MAX_PAGES = 10;
+
+    /** Danh mục đổi chậm; một lượt chat có thể dò nó vài lần, nên giữ 60 giây. */
+    private static final java.time.Duration ON_SALE_TTL = java.time.Duration.ofSeconds(60);
+
+    private volatile List<EventBrief> onSaleCache = List.of();
+    private volatile Instant onSaleFetchedAt = Instant.EPOCH;
+
+    @Override
+    public List<EventBrief> listOnSale() {
+        Instant now = Instant.now();
+        if (!onSaleCache.isEmpty() && onSaleFetchedAt.plus(ON_SALE_TTL).isAfter(now)) {
+            return onSaleCache;
+        }
+        List<EventBrief> fresh = new java.util.ArrayList<>();
+        for (int page = 0; page < ON_SALE_MAX_PAGES; page++) {
+            List<EventBrief> items = fetchPage(null, null, null, page, ON_SALE_PAGE);
+            fresh.addAll(items);
+            if (items.size() < ON_SALE_PAGE) {
+                break;
+            }
+        }
+        fresh = List.copyOf(fresh);
+        onSaleCache = fresh;
+        onSaleFetchedAt = now;
+        return fresh;
+    }
+
     private List<EventBrief> searchOnce(String query, String city, String category, int limit) {
-        int size = Math.clamp(limit, 1, MAX_RESULTS);
+        return fetchPage(query, city, category, 0, Math.clamp(limit, 1, MAX_RESULTS));
+    }
+
+    private List<EventBrief> fetchPage(String query, String city, String category, int page, int size) {
         try {
-            EventPageResponse page = client.get()
-                    .uri(uri -> buildSearchUri(uri, query, city, category, size))
+            EventPageResponse body = client.get()
+                    .uri(uri -> buildSearchUri(uri, query, city, category, page, size))
                     .exchange((request, response) -> {
                         HttpStatusCode status = response.getStatusCode();
                         if (!status.is2xxSuccessful()) {
@@ -102,9 +144,9 @@ public class CatalogHttpAdapter implements CatalogClientPort {
                         }
                         return response.bodyTo(EventPageResponse.class);
                     });
-            return page == null || page.items() == null
+            return body == null || body.items() == null
                     ? List.of()
-                    : page.items().stream().map(EventCardResponse::toDomain).toList();
+                    : body.items().stream().map(EventCardResponse::toDomain).toList();
         } catch (RemoteCallException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -186,8 +228,9 @@ public class CatalogHttpAdapter implements CatalogClientPort {
      * <p>{@code query=} (rỗng) và không có {@code query} là hai chuyện khác nhau với bộ lọc của
      * Catalog, và mô hình rất hay điền chuỗi rỗng cho tham số nó không biết.
      */
-    private static java.net.URI buildSearchUri(UriBuilder uri, String query, String city, String category, int size) {
-        uri.path("/v1/events").queryParam("page", 0).queryParam("size", size);
+    private static java.net.URI buildSearchUri(
+            UriBuilder uri, String query, String city, String category, int page, int size) {
+        uri.path("/v1/events").queryParam("page", page).queryParam("size", size);
         if (notBlank(query)) {
             uri.queryParam("query", query.trim());
         }

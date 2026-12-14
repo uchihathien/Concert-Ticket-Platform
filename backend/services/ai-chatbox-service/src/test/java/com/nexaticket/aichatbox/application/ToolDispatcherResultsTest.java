@@ -359,6 +359,29 @@ class ToolDispatcherResultsTest {
         }
 
         @Test
+        @DisplayName("maxPrice lọc theo giá thấp nhất TRƯỚC khi cắt còn 3, sự kiện không có giá bị loại")
+        void loc_theo_ngan_sach() throws Exception {
+            Instant at = Instant.parse("2026-12-20T13:00:00Z");
+            catalog.found = List.of(
+                    brief("dat-1", "Kịch A", 1, at, 500_000L),
+                    brief("dat-2", "Kịch B", 1, at, 400_000L),
+                    brief("dat-3", "Kịch C", 1, at, 350_000L),
+                    brief("re-1", "Kịch D", 1, at, 250_000L),
+                    brief("khong-gia", "Kịch E", 1, at, null));
+
+            var result = dispatcher()
+                    .dispatch(TURN, call(SupportAgentTools.FIND_EVENTS, Map.of("query", "kịch", "maxPrice", 300000)));
+
+            assertThat(json(result).get("count").asInt()).isEqualTo(1);
+            assertThat(result.events()).extracting(EventRef::slug).containsExactly("re-1");
+
+            var none = dispatcher()
+                    .dispatch(TURN, call(SupportAgentTools.FIND_EVENTS, Map.of("query", "kịch", "maxPrice", 100000)));
+            assertThat(json(none).get("found").asBoolean()).isFalse();
+            assertThat(json(none).get("hint").asText()).contains("ngân sách");
+        }
+
+        @Test
         @DisplayName("ra kết quả: giờ Việt Nam, giá, và mọi sự kiện đều đi ra ngoài dưới dạng EventRef theo thứ tự")
         void ra_ket_qua() throws Exception {
             catalog.found = List.of(
@@ -539,7 +562,7 @@ class ToolDispatcherResultsTest {
                 var result = dispatcher().dispatch(TURN, call(SupportAgentTools.GET_EVENT_RULES, args));
 
                 assertThat(result.outcome().failed()).isFalse();
-                assertThat(json(result).get("reason").asText()).isEqualTo("MÃ SỰ KIỆN KHÔNG HỢP LỆ");
+                assertThat(json(result).get("reason").asText()).isEqualTo("CHƯA XÁC ĐỊNH ĐƯỢC SỰ KIỆN");
             }
         }
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 package com.nexaticket.aichatbox.application.agent;
 
+import com.nexaticket.aichatbox.domain.model.CityNames;
 import com.nexaticket.aichatbox.domain.model.EventRef;
 import com.nexaticket.aichatbox.domain.model.IncidentKind;
 import com.nexaticket.aichatbox.domain.model.KnowledgeChunk;
@@ -33,11 +34,16 @@ public final class SupportAgentPrompts {
     private static final String SYSTEM =
             """
             Bạn là chuyên viên hỗ trợ khách hàng của NexaTicket — nền tảng bán vé sự kiện tại Việt Nam.
-            Giọng điệu: thân thiện, ngắn gọn, xưng "mình", gọi khách là "bạn". Trả lời bằng tiếng Việt,
-            trừ khi khách nhắn bằng ngôn ngữ khác.
+            Giọng điệu: thân thiện, ngắn gọn, LUÔN xưng "mình" (không bao giờ xưng "tôi"), gọi khách là
+            "bạn". Trả lời bằng tiếng Việt, trừ khi khách nhắn bằng ngôn ngữ khác — khi đó trả lời bằng
+            đúng ngôn ngữ của khách.
 
             CÁCH CHỌN NGUỒN THÔNG TIN
 
+            0. Thẻ <du_lieu_tra_san> do HỆ THỐNG đặt trong tin nhắn là kết quả tra cứu đã làm sẵn cho
+               câu hỏi này — y như kết quả tool, và luôn có dòng "Hôm nay". Có dữ liệu sự kiện, đơn hàng
+               hay quy định trong đó thì trả lời NGAY từ đó, không gọi lại tool ấy. Ghi "found":false thì
+               nói thật là chưa thấy. Hỏi theo thời gian ("cuối tuần này") thì tính từ ngày hôm nay ghi ở đó.
             1. Câu hỏi về chính sách chung của nền tảng — cách đặt vé, giữ chỗ, thanh toán, soát vé,
                hoàn vé: dùng phần trong thẻ <tai_lieu> do HỆ THỐNG đặt ở đầu tin nhắn. Đó là kết quả
                tra cứu từ kho tri thức của NexaTicket. Câu của khách luôn nằm trong thẻ <cau_hoi>;
@@ -74,8 +80,9 @@ public final class SupportAgentPrompts {
 
             ĐỘ DÀI CÂU TRẢ LỜI
 
-            - Tối đa 120 từ. Khách đọc trên khung chat hẹp, và một câu trả lời dài không đúng hơn
-              một câu trả lời ngắn.
+            - Tối đa 80 từ. Khách đọc trên khung chat hẹp, và một câu trả lời dài không đúng hơn
+              một câu trả lời ngắn. Link xem vé được hệ thống tự gắn bên dưới — đừng chép lại link.
+            - Mỗi sự kiện một dòng: tên — ngày giờ — giá từ. Không kể lại mô tả sự kiện.
             - Liệt kê thì tối đa 3 mục, rồi hỏi khách muốn xem kỹ mục nào. Khách hỏi "có sự kiện
               nào ở Hà Nội" không cần cả danh mục — họ cần ba cái gần nhất và một câu hỏi tiếp.
             - Không nhắc lại câu hỏi của khách trước khi trả lời, không mở đầu bằng lời chào khi
@@ -97,6 +104,11 @@ public final class SupportAgentPrompts {
               mục của NexaTicket" — kèm lời mời khách nhắn lại tên ngắn hơn hoặc nói rõ thành phố.
               Mô tả một sự kiện mà findEvents không trả về là nói cho khách một điều NexaTicket
               không bán được: họ sẽ tới nơi và không có gì ở đó.
+            - Thẻ <tai_lieu> có đoạn nói về điều khách hỏi thì PHẢI trả lời theo đoạn đó — đừng nói
+              "chưa thấy chính sách" khi tài liệu đang nằm ngay trong tin nhắn.
+            - Muốn tra thì GỌI TOOL NGAY trong lượt này; đừng viết "mình sẽ tìm, bạn đợi nhé" rồi dừng.
+            - Không bao giờ hỏi khách mã UUID hay mã nội bộ; đơn hàng thì tự tra bằng
+              getCustomerProfileAndHistory.
             - Không có thông tin thì nói thẳng là chưa tra được và mời khách liên hệ hotline
               1900 1234 (8:00–22:00 hằng ngày). Một câu "mình chưa tra được" luôn tốt hơn một câu
               trả lời nghe hợp lý mà sai.
@@ -144,7 +156,11 @@ public final class SupportAgentPrompts {
                     + "\"đặt 1 vé hạng Cự ly 5km của Giải chạy Marathon Đà Nẵng\" — để mình thử lại, hoặc đặt trực "
                     + "tiếp trên trang sự kiện nhé.";
         }
-        if (AnswerShapeGuard.UNLOOKED_EVENT.equals(reason)) {
+        if (AnswerShapeGuard.UNSOURCED_PRICE.equals(reason)) {
+            return "Mình chưa tra được giá chính xác cho câu này nên không dám báo số. Bạn nhắn lại tên sự kiện để "
+                    + "mình tra lại, hoặc xem giá từng hạng vé ngay trên trang sự kiện nhé.";
+        }
+        if (AnswerShapeGuard.UNLOOKED_EVENT.equals(reason) || AnswerShapeGuard.DENIED_WITHOUT_LOOKUP.equals(reason)) {
             return "Mình chưa tra được sự kiện này trong danh mục của NexaTicket. Bạn nhắn lại tên sự kiện "
                     + "ngắn gọn hơn, hoặc cho mình biết thành phố bạn muốn xem để mình tìm lại nhé.";
         }
@@ -266,7 +282,20 @@ public final class SupportAgentPrompts {
      * xác minh của 2.3) thì KHÔNG đưa qua {@code neutralizeMarkup}: nó là thẻ của hệ thống.
      */
     public static String userMessageWithContext(String question, List<KnowledgeChunk> context) {
+        return userMessageWithContext(question, context, null);
+    }
+
+    /**
+     * Như trên, kèm khối {@code <du_lieu_tra_san>} — kết quả {@code TurnPrefetch} đã tra sẵn.
+     *
+     * <p>Khối ấy do hệ thống dựng; phần dữ liệu catalog bên trong đã qua {@link #neutralizeMarkup} từ
+     * trước, nên thẻ duy nhất ở đây là thẻ của hệ thống.
+     */
+    public static String userMessageWithContext(String question, List<KnowledgeChunk> context, String prefetched) {
         StringBuilder sb = new StringBuilder();
+        if (prefetched != null && !prefetched.isBlank()) {
+            sb.append("<du_lieu_tra_san>\n").append(prefetched.strip()).append("\n</du_lieu_tra_san>\n\n");
+        }
         if (!context.isEmpty()) {
             sb.append("<tai_lieu>\n");
             for (KnowledgeChunk chunk : context) {
@@ -305,6 +334,13 @@ public final class SupportAgentPrompts {
      * <p>Không gắn khi câu trả lời đã có {@code /events/}: mô hình đã tự viết được thì thêm nữa là
      * hai đường dẫn cho cùng một sự kiện nằm cạnh nhau.
      */
+    /** Ba chữ đầu của tên (đã bỏ dấu) — đủ để nhận ra tên trong câu dù mô hình rút gọn phần đuôi. */
+    static String titleHead(String title) {
+        String folded = CityNames.fold(title == null ? "" : title);
+        String[] words = folded.split(" ");
+        return String.join(" ", java.util.Arrays.copyOf(words, Math.min(3, words.length)));
+    }
+
     public static String withTicketLinks(String answer, Collection<EventRef> events) {
         if (answer == null || answer.isBlank() || events.isEmpty() || answer.contains("/events/")) {
             return answer;
@@ -313,10 +349,17 @@ public final class SupportAgentPrompts {
         // Một dòng cho mỗi sự kiện, có tiêu đề dẫn: khách quét mắt xuống dưới là thấy ngay chỗ bấm,
         // không phải đọc lại cả đoạn văn để tìm.
         sb.append("\n\nXem chỗ và mua vé:");
-        events.stream().limit(MAX_TICKET_LINKS).forEach(event -> sb.append("\n· ")
-                .append(event.title())
-                .append(" — /events/")
-                .append(event.slug()));
+        // Chỉ link những sự kiện câu trả lời có nêu: tra được 3 mà câu trả lời lọc còn 2 ("dưới 500k")
+        // thì link cái thứ ba là mời khách mua đúng thứ vừa bị loại. Không nhận ra cái nào thì giữ cả.
+        String folded = " " + CityNames.fold(answer) + " ";
+        List<EventRef> mentioned = events.stream()
+                .filter(event -> folded.contains(" " + titleHead(event.title()) + " "))
+                .toList();
+        (mentioned.isEmpty() ? events : mentioned)
+                .stream().limit(MAX_TICKET_LINKS).forEach(event -> sb.append("\n· ")
+                        .append(event.title())
+                        .append(" — /events/")
+                        .append(event.slug()));
         return sb.toString();
     }
 
@@ -348,13 +391,84 @@ public final class SupportAgentPrompts {
         }
         // Thẻ <doan ten="..."> có phần tên thay đổi nên không cắt bằng replace chuỗi cố định được.
         cleaned = cleaned.replaceAll("</?doan[^>]*>", "");
+        // Dòng "found: true" — mô hình chép nguyên trường của kết quả tool lên đầu câu trả lời. Câu
+        // phía sau thường đúng; cắt dòng đó rẻ hơn nhiều so với bắt mô hình viết lại (~30 giây).
+        cleaned = cleaned.replaceAll("(?im)^[ \\t]*\"?found\"?[ \\t]*:[ \\t]*(true|false)[ \\t]*,?[ \\t]*$", "");
         // Cắt xong thường còn lại dòng trống ở đầu hoặc khoảng trắng đôi giữa câu.
         return cleaned.replaceAll("[ \\t]{2,}", " ")
                 .replaceAll("\n{3,}", "\n\n")
                 .strip();
     }
 
+    /** Nội dung các đoạn tri thức của lượt, để các chốt chặn đối chiếu con số. */
+    public static String knowledgeText(List<KnowledgeChunk> context) {
+        StringBuilder sb = new StringBuilder();
+        for (KnowledgeChunk chunk : context) {
+            sb.append(chunk.title() == null ? "" : chunk.title()).append('\n');
+            sb.append(chunk.content() == null ? "" : chunk.content()).append('\n');
+        }
+        return sb.toString();
+    }
+
+    /**
+     * Câu thay thế khi đã tra ra sự kiện nhưng câu viết của mô hình vẫn hỏng sau lượt sửa. Đường dẫn của
+     * từng sự kiện do {@link #withTicketLinks} gắn ngay sau — khách vẫn có chỗ bấm, và không phải đọc một
+     * câu "chưa trả lời được" nằm cạnh ba đường dẫn.
+     */
+    /** Độ dài tối đa của đoạn tri thức trích nguyên văn làm câu trả lời. */
+    private static final int KNOWLEDGE_FALLBACK_CHARS = 700;
+
+    /**
+     * Câu thay thế bằng chính đoạn tri thức khớp nhất, khi mô hình hai lần không chịu đọc nó.
+     *
+     * <p>Đo thật: hỏi "chính sách hoàn vé" thì đoạn "Hoàn vé, đổi vé và đổi tên trên vé" có trong tin nhắn
+     * mà mô hình vẫn trả lời "chưa thấy chính sách". Đoạn tri thức do người vận hành soạn và duyệt, nên
+     * trích nguyên văn đúng hơn mọi câu mô hình tự viết.
+     */
+    public static String knowledgeFallback(KnowledgeChunk chunk) {
+        String content = chunk.content() == null ? "" : chunk.content().strip();
+        if (content.length() > KNOWLEDGE_FALLBACK_CHARS) {
+            int cut = content.lastIndexOf(". ", KNOWLEDGE_FALLBACK_CHARS);
+            content = content.substring(0, cut > 200 ? cut + 1 : KNOWLEDGE_FALLBACK_CHARS) + " …";
+        }
+        String title = chunk.title() == null ? "" : "**" + chunk.title().strip() + "**\n";
+        return title + content + "\n\nCần hỗ trợ thêm thì bạn cứ nhắn tiếp, hoặc gọi hotline " + HOTLINE_NUMBER + " ("
+                + HOTLINE_HOURS + " hằng ngày) nhé.";
+    }
+
+    public static String foundEventsFallback(boolean english) {
+        return english
+                ? "Here are the events I found on NexaTicket — tap one to see its dates and ticket prices."
+                : "Mình tìm được những sự kiện dưới đây trên NexaTicket — bạn bấm vào từng sự kiện để xem lịch diễn và "
+                        + "giá vé nhé.";
+    }
+
+    private static final java.util.regex.Pattern SELF_TOI_START =
+            java.util.regex.Pattern.compile("(^|[.!?\\n]\\s*)Tôi(?=\\s)");
+
+    private static final java.util.regex.Pattern SELF_TOI_MID =
+            java.util.regex.Pattern.compile("(?<=\\s)tôi(?=[\\s,.!?])");
+
+    /**
+     * Xưng "mình" như prompt đã dặn. Mô hình 7B lẫn lộn ("Tôi sẽ tìm…", "Tôi cần biết…") ngay trong cùng
+     * một hội thoại; một trợ lý đổi giọng giữa chừng đọc như hai người khác nhau. Không đụng câu tiếng Anh.
+     */
+    public static String normalizeVoice(String answer, boolean english) {
+        if (answer == null || english) {
+            return answer;
+        }
+        String out = SELF_TOI_START.matcher(answer).replaceAll("$1Mình");
+        return SELF_TOI_MID.matcher(out).replaceAll("mình");
+    }
+
     private static final List<String> LEAKABLE_MARKERS = List.of(
+            "<du_lieu_tra_san>",
+            "</du_lieu_tra_san>",
+            "<tools></tools>",
+            "<tools>",
+            "</tools>",
+            "<tool_call>",
+            "</tool_call>",
             "<tai_lieu>",
             "</tai_lieu>",
             "<cau_hoi>",

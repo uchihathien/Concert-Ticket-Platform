@@ -83,6 +83,16 @@ public class CustomerSupportAgentUseCase {
     /** Luồng đặt vé bằng chip — {@code null} ở các test chỉ thử vòng ReAct. */
     private final ChatBookingFlow bookingFlow;
 
+    /**
+     * Đoạn tri thức chỉ được trích nguyên văn làm câu trả lời khi nó THẬT gần câu hỏi — chặt hơn ngưỡng đưa
+     * vào prompt: đưa thừa một đoạn vào prompt thì mô hình tự bỏ qua, còn trích sai đoạn thì khách đọc
+     * một câu trả lời lạc đề. Đo được: "chính sách hoàn vé" ↔ đoạn hoàn vé = 0,31.
+     */
+    private static final double KNOWLEDGE_FALLBACK_MAX_DISTANCE = 0.4;
+
+    /** Tra cứu trước khi hỏi mô hình — xem TurnPrefetch. */
+    private final TurnPrefetch prefetch;
+
     public CustomerSupportAgentUseCase(
             ChatHistoryPort history,
             EmbeddingPort embeddings,
@@ -111,6 +121,7 @@ public class CustomerSupportAgentUseCase {
             ObjectMapper json,
             ChatBookingFlow bookingFlow) {
         this.bookingFlow = bookingFlow;
+        this.prefetch = new TurnPrefetch(tools, java.time.Clock.systemUTC());
         this.history = history;
         this.embeddings = embeddings;
         this.knowledge = knowledge;
@@ -240,8 +251,13 @@ public class CustomerSupportAgentUseCase {
         // Mốc ranh giới: mọi thứ trước đây là hội thoại ĐÃ CÓ; từ đây là lượt này. Các chốt chặn chỉ được
         // coi phần trước mốc là nguồn — bản nháp bị trả lại cũng nằm trong transcript, và nó không được
         // tự làm nguồn cho chính lời bịa của nó.
+        // Bước 2b — tra trước những gì code tra được chắc chắn (sự kiện được nhắc tên, thành phố/thời gian,
+        // đơn hàng). Mô hình 7B hay bỏ qua tool rồi trả lời từ trí nhớ; dữ liệu có sẵn trong tin nhắn thì
+        // nó chỉ còn việc diễn đạt lại. Xem TurnPrefetch.
+        TurnPrefetch.Prefetched pre = prefetch.run(new TurnContext(sessionId, userId), userQuery);
         final int turnStart = transcript.size();
-        transcript.add(new Exchange.UserSaid(SupportAgentPrompts.userMessageWithContext(userQuery, context)));
+        transcript.add(
+                new Exchange.UserSaid(SupportAgentPrompts.userMessageWithContext(userQuery, context, pre.block())));
 
         // Bước 4 — vòng ReAct.
         Set<String> toolsUsed = new LinkedHashSet<>();
@@ -252,6 +268,17 @@ public class CustomerSupportAgentUseCase {
         // Sự kiện tra được trong lượt này, theo slug. Dùng để gắn đường dẫn mua vé vào câu trả lời —
         // xem SupportAgentPrompts.withTicketLinks.
         Map<String, EventRef> eventRefs = new LinkedHashMap<>();
+        allOutcomes.addAll(pre.outcomes());
+        toolsUsed.addAll(pre.toolsUsed());
+        for (EventRef ref : pre.events()) {
+            eventRefs.putIfAbsent(ref.slug(), ref);
+        }
+        Map<String, String> prefetchedTools = new java.util.HashMap<>();
+        for (int i = 0; i < pre.outcomes().size(); i++) {
+            prefetchedTools.put(pre.outcomes().get(i).callId(), pre.toolsUsed().get(i));
+        }
+        String knowledgeText = SupportAgentPrompts.knowledgeText(context) + "\n" + pre.block();
+        boolean english = TurnPrefetch.looksEnglish(userQuery);
         // Thẻ hành động CUỐI CÙNG của lượt: mô hình gọi proposeBooking hai lần thì đề xuất sau đã thay
         // đề xuất trước (1.2), và thẻ phải là của đề xuất còn sống.
         ActionCard action = null;
@@ -273,7 +300,8 @@ public class CustomerSupportAgentUseCase {
                         // khi trả về. Lọc ở chỗ khác thì bản đã lưu vẫn còn dấu, và lượt sau mô hình đọc
                         // lại lịch sử rồi học rằng viết như vậy là được.
                     case LlmProviderPort.LlmTurn.Answer a -> {
-                        String cleaned = SupportAgentPrompts.stripInternalMarkers(a.text());
+                        String cleaned = SupportAgentPrompts.normalizeVoice(
+                                SupportAgentPrompts.stripInternalMarkers(a.text()), english);
                         // Rỗng sau khi gỡ nghĩa là mô hình chỉ trả về đúng mấy cái dấu phân đoạn. Coi
                         // như CHƯA có câu trả lời: vòng sau thử lại, hết vòng thì chuyển người thật.
                         // Gán chuỗi rỗng ở đây thì khách nhận một bong bóng trống, tệ hơn hẳn.
@@ -284,7 +312,8 @@ public class CustomerSupportAgentUseCase {
                                     userQuery,
                                     allOutcomes,
                                     transcript.subList(0, turnStart),
-                                    transcript.subList(turnStart, transcript.size()));
+                                    transcript.subList(turnStart, transcript.size()),
+                                    new AnswerShapeGuard.Sources(knowledgeText, prefetchedTools, !context.isEmpty()));
                             if (shape instanceof AnswerShapeGuard.Rejected rejected) {
                                 // Không log nguyên câu: có thể chứa dữ liệu khách.
                                 log.warn(
@@ -292,6 +321,8 @@ public class CustomerSupportAgentUseCase {
                                         sessionId,
                                         rejected.reason(),
                                         correctionsLeft > 0 ? "trả lại cho mô hình sửa" : "thay bằng câu an toàn");
+                                // Nguyên câu chỉ ở DEBUG (máy dev): cần nó để biết vì sao mô hình hỏng.
+                                log.debug("Câu bị từ chối ({}): {}", rejected.reason(), answer);
                                 metrics.recordAnswerShapeRejected(
                                         rejected.reason(), correctionsLeft > 0 ? "retried" : "replaced");
                                 if (correctionsLeft > 0) {
@@ -301,7 +332,23 @@ public class CustomerSupportAgentUseCase {
                                     transcript.add(new Exchange.UserSaid(rejected.correction()));
                                     answer = null;
                                 } else {
-                                    answer = SupportAgentPrompts.unverifiedAnswerMessage(rejected.reason());
+                                    // Đã tra ra sự kiện mà câu viết vẫn hỏng: đưa danh sách sự kiện thật (đường
+                                    // dẫn gắn ở dưới) thay vì "chưa trả lời chắc được" kèm ba đường dẫn — hai
+                                    // thông điệp trái nhau mà khách từng nhận.
+                                    // Thứ tự: sự kiện đã tra ra → kết luận "không có" đã tra chắc → đoạn tri thức
+                                    // chính thức → câu xin lỗi chung. Ba nguồn đầu là dữ liệu thật của lượt này.
+                                    boolean proposal = AnswerShapeGuard.UNBACKED_PROPOSAL.equals(rejected.reason());
+                                    if (!eventRefs.isEmpty() && !proposal) {
+                                        answer = SupportAgentPrompts.foundEventsFallback(english);
+                                    } else if (pre.emptySearchNote() != null && !proposal) {
+                                        answer = pre.emptySearchNote();
+                                    } else if (!context.isEmpty()
+                                            && context.get(0).distance() <= KNOWLEDGE_FALLBACK_MAX_DISTANCE
+                                            && !proposal) {
+                                        answer = SupportAgentPrompts.knowledgeFallback(context.get(0));
+                                    } else {
+                                        answer = SupportAgentPrompts.unverifiedAnswerMessage(rejected.reason());
+                                    }
                                 }
                             }
                         }
