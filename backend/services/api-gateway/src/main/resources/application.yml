@@ -63,7 +63,7 @@ spring:
             #   /v1/organizations/*/tickets         <  /v1/organizations/**            (ticketing trước identity)
             #   /v1/organizations/*/checkin/**      <  /v1/organizations/**            (ticketing trước identity)
             #   /v1/organizations/*/checkin-assignments/** < /v1/organizations/**    (ticketing trước identity)
-            #   /v1/organizations/*/uploads/**      <  /v1/organizations/**            (catalog trước identity)
+            #   /v1/organizations/*/uploads/**,/v1/organizations/*/promotions/**  <  /v1/organizations/**            (catalog trước identity)
             #   /v1/platform/organizations/*/balance <  /v1/platform/organizations/**  (ledger trước identity)
             #   POST /v1/sessions/*/holds           <  /v1/sessions/**                (hold-create trước inventory)
             #   POST /v1/chat/agent/support         <  /v1/chat/**                    (chat-turn trước ai-chatbox)
@@ -78,7 +78,7 @@ spring:
             - id: catalog
               uri: ${CATALOG_URL:http://localhost:8091}
               predicates:
-                - Path=/v1/events/**,/v1/organizations/*/venues/**,/v1/organizations/*/events/**,/v1/organizations/*/checkin-sessions,/v1/organizations/*/concert-templates/**,/v1/organizations/*/dashboard,/v1/platform/concert-templates/**,/v1/organizations/*/uploads/**
+                - Path=/v1/events/**,/v1/organizations/*/venues/**,/v1/organizations/*/events/**,/v1/organizations/*/checkin-sessions,/v1/organizations/*/concert-templates/**,/v1/organizations/*/dashboard,/v1/platform/concert-templates/**,/v1/organizations/*/uploads/**,/v1/organizations/*/promotions/**
             - id: ticketing
               uri: ${TICKETING_URL:http://localhost:8097}
               predicates:

@@ -159,7 +159,8 @@ public class PlaceOrderHandler {
                 cmd.userId(),
                 cmd.holdId(),
                 buildItems(reservation, quote, subtotalVnd),
-                cmd.promotionCode(),
+                // Mã chuẩn hoá do Catalog trả, không phải chữ khách gõ ("giam50 " → GIAM50).
+                quote.promotion() == null ? null : quote.promotion().code(),
                 now,
                 paymentWindow);
 
@@ -180,7 +181,10 @@ public class PlaceOrderHandler {
 
         // ---- Bước 8: ghi đơn + outbox, một transaction ----
         try {
-            tx.persistOrder(order, saga);
+            tx.persistOrder(order, saga, quote.promotion());
+        } catch (OrderTransactions.PromotionExhaustedException e) {
+            compensate(saga, e.getMessage());
+            throw new ApiException(OrderingErrorCode.PROMOTION_INVALID, e.getMessage());
         } catch (OrderRepository.DuplicateHoldException e) {
             // Lưới cuối, và trong thực tế gần như không chạm tới: hai request song song cùng
             // holdId thì request thứ hai đã bị Inventory từ chối bằng HOLD_EXPIRED từ trước —

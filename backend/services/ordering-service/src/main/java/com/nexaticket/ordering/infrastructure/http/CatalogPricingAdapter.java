@@ -49,8 +49,11 @@ public class CatalogPricingAdapter implements PricingPort {
                             // CHỈ đúng một mã lỗi là câu trả lời nghiệp vụ. Mọi 4xx khác — 404 vì
                             // sai đường dẫn, 401 vì thiếu xác thực nội bộ — là hỏng hạ tầng, và
                             // phải đi đường bù trừ + "thử lại", không đổ cho khách.
-                            if (PROMOTION_INVALID.equals(errorCodeOf(clientResponse))) {
-                                throw new PromotionInvalidException("Promotion code is not valid for this session");
+                            Map<?, ?> problem = problemOf(clientResponse);
+                            if (PROMOTION_INVALID.equals(field(problem, "code"))) {
+                                String detail = field(problem, "detail");
+                                throw new PromotionInvalidException(
+                                        detail.isBlank() ? "Mã khuyến mãi không dùng được cho suất này" : detail);
                             }
                             throw new RemoteCallException(SERVICE, "Catalog trả " + status, null);
                         }
@@ -62,7 +65,14 @@ public class CatalogPricingAdapter implements PricingPort {
             if (response == null) {
                 throw new RemoteCallException(SERVICE, "Catalog trả body rỗng", null);
             }
-            return new Pricing(response.commissionBps(), response.discountVnd());
+            AppliedPromotion promotion = response.promotionId() == null
+                    ? null
+                    : new AppliedPromotion(
+                            response.promotionId(),
+                            response.promotionCode(),
+                            response.promotionUsageLimit(),
+                            response.promotionPerCustomerLimit());
+            return new Pricing(response.commissionBps(), response.discountVnd(), promotion);
         } catch (PromotionInvalidException | RemoteCallException e) {
             throw e;
         } catch (RuntimeException e) {
@@ -70,16 +80,26 @@ public class CatalogPricingAdapter implements PricingPort {
         }
     }
 
-    /** Mã lỗi nghiệp vụ nằm trong body RFC 7807; đọc không ra thì coi như lỗi hạ tầng. */
-    private static String errorCodeOf(RestClient.RequestHeadersSpec.ConvertibleClientHttpResponse response) {
+    /** Body RFC 7807; đọc không ra thì trả map rỗng — coi như lỗi hạ tầng. */
+    private static Map<?, ?> problemOf(RestClient.RequestHeadersSpec.ConvertibleClientHttpResponse response) {
         try {
             Map<?, ?> body = response.bodyTo(Map.class);
-            Object code = body == null ? null : body.get("code");
-            return code == null ? "" : code.toString();
+            return body == null ? Map.of() : body;
         } catch (RuntimeException e) {
-            return "";
+            return Map.of();
         }
     }
 
-    record PricingResponse(int commissionBps, long discountVnd) {}
+    private static String field(Map<?, ?> problem, String name) {
+        Object value = problem.get(name);
+        return value == null ? "" : value.toString();
+    }
+
+    record PricingResponse(
+            int commissionBps,
+            long discountVnd,
+            UUID promotionId,
+            String promotionCode,
+            Integer promotionUsageLimit,
+            Integer promotionPerCustomerLimit) {}
 }

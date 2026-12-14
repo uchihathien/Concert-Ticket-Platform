@@ -8,6 +8,7 @@ import com.nexaticket.ordering.domain.model.OrderStatus;
 import com.nexaticket.ordering.domain.port.CheckoutSagaRepository;
 import com.nexaticket.ordering.domain.port.OrderRepository;
 import com.nexaticket.ordering.domain.port.OutboxPort;
+import com.nexaticket.ordering.domain.port.PricingPort;
 import com.nexaticket.platform.web.error.ApiException;
 import java.time.Instant;
 import java.util.ArrayList;
@@ -110,9 +111,44 @@ public class OrderTransactions {
      */
     @Transactional
     public void persistOrder(Order order, CheckoutSaga saga) {
+        persistOrder(order, saga, null);
+    }
+
+    /**
+     * Như trên, kèm kiểm lượt dùng mã khuyến mãi <b>trong cùng transaction</b> với việc ghi đơn.
+     *
+     * <p>Kiểm ở đây chứ không lúc hỏi giá: giữa lúc hỏi và lúc ghi có thể có khách khác dùng mất lượt
+     * cuối. Khoá theo mã rồi mới đếm, nên hai đơn song song cho cùng một mã xếp hàng nhau.
+     *
+     * @throws PromotionExhaustedException khi mã đã hết lượt — chưa ghi gì, người gọi bù trừ saga
+     */
+    @Transactional
+    public void persistOrder(Order order, CheckoutSaga saga, PricingPort.AppliedPromotion promotion) {
+        if (promotion != null) {
+            orders.lockPromotion(promotion.promotionId());
+            if (promotion.usageLimit() != null
+                    && orders.countPromotionUses(promotion.promotionId(), null) >= promotion.usageLimit()) {
+                throw new PromotionExhaustedException("Mã khuyến mãi đã hết lượt sử dụng");
+            }
+            if (promotion.perCustomerLimit() != null
+                    && orders.countPromotionUses(promotion.promotionId(), order.userId())
+                            >= promotion.perCustomerLimit()) {
+                throw new PromotionExhaustedException("Bạn đã dùng hết lượt của mã khuyến mãi này");
+            }
+        }
         orders.save(order);
+        if (promotion != null) {
+            orders.attachPromotion(order.id(), promotion.promotionId());
+        }
         saga.completed();
         sagas.update(saga);
         outbox.orderCreated(order);
+    }
+
+    /** Mã hết lượt, phát hiện lúc ghi đơn. */
+    public static class PromotionExhaustedException extends RuntimeException {
+        public PromotionExhaustedException(String message) {
+            super(message);
+        }
     }
 }
