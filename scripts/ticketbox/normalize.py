@@ -25,6 +25,7 @@ from collections import Counter
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+import seating
 from tb_common import DATA_DIR, EVENTS_JSON, NORMALIZED_JSON, REPORT_MD, fold, load_json, save_json, slugify
 
 VN = timezone(timedelta(hours=7))
@@ -444,8 +445,14 @@ def main() -> int:
         image_path = None
         if item.get("imagePath"):
             source = DATA_DIR / item["imagePath"]
+            # Ảnh gốc (data/images, ~55 MB) không lên git; ảnh đã chuẩn hoá thì có. Máy vừa clone về
+            # chỉ có ảnh đã chuẩn hoá — dùng lại nó thay vì bỏ mất ảnh bìa.
+            ready = NORMALIZED_IMAGES / f"{slug}.jpg"
             try:
-                normalized = normalize_image(source, slug) if source.exists() else None
+                if source.exists():
+                    normalized = normalize_image(source, slug)
+                else:
+                    normalized = ready if ready.exists() else None
                 image_path = str(normalized.relative_to(DATA_DIR)) if normalized else None
             except Exception as error:  # noqa: BLE001 — thiếu ảnh không loại sự kiện
                 print(f"  ! ảnh của {title}: {error}", file=sys.stderr)
@@ -466,10 +473,66 @@ def main() -> int:
             "imageContentType": "image/jpeg" if image_path else None,
         })
 
+    seated = apply_seating(out)
     save_json(NORMALIZED_JSON, out)
     write_report(raw, out, rejected, guessed, category_table, city_table, shifted, venue_source, venues_planned, now)
-    print(f"Vào {len(raw)} · ra {len(out)} · loại {len(rejected)}. Báo cáo: {REPORT_MD}")
+    write_seating_report(seated)
+    print(f"Vào {len(raw)} · ra {len(out)} · loại {len(rejected)} · {len(seated)} địa điểm có sơ đồ ghế ngồi. Báo cáo: {REPORT_MD}")
     return 0
+
+
+def apply_seating(out: list[dict]) -> dict[str, dict]:
+    """Địa điểm kiểu khán phòng → sơ đồ ghế ngồi vòng cung (seating.py); khu của từng sự kiện ở đó
+    đổi thành các dải ghế của địa điểm. Mọi sự kiện cùng địa điểm dùng CHUNG một sơ đồ (khu thuộc về
+    địa điểm), nên số dải = số hạng vé nhiều nhất trong các sự kiện ở đó."""
+    by_venue: dict[str, list[dict]] = {}
+    for item in out:
+        if seating.is_seated_venue(item["venue"]["name"]):
+            by_venue.setdefault(item["venue"]["key"], []).append(item)
+    layouts: dict[str, dict] = {}
+    for key, items in by_venue.items():
+        venue = items[0]["venue"]
+        bands = max(len(item["zones"]) for item in items)
+        layout = seating.theatre_layout(bands, seating.venue_size(venue["name"]))
+        venue["layout"] = layout
+        # Sơ đồ ngồi không dùng lại địa điểm đứng đã có: khu của nó khác hẳn.
+        venue["existingVenueId"] = None
+        for item in items:
+            tiers = seating.assign_tiers([zone["ticketType"] for zone in item["zones"]], bands)
+            item["zones"] = [
+                {
+                    "zoneCode": zone["zoneCode"],
+                    "name": zone["name"],
+                    "kind": "SEATED",
+                    "capacity": seating.capacity(zone),
+                    "ticketType": tier,
+                }
+                for zone, tier in zip(layout["zones"], tiers)
+            ]
+        layouts[key] = {"venue": venue, "events": [item["event"]["title"] for item in items]}
+    return layouts
+
+
+def write_seating_report(seated: dict[str, dict]) -> None:
+    lines = [
+        "",
+        "## Sơ đồ ghế ngồi tự dựng",
+        "",
+        "Ticketbox chỉ hiện sơ đồ chọn ghế sau khi đăng nhập, nên sơ đồ dưới đây là **dựng minh hoạ**",
+        "(khán phòng vòng cung, hạng đắt nhất gần sân khấu), không phải số ghế thật của địa điểm.",
+        "",
+        "| Địa điểm | Cỡ | Dải ghế (hàng × ghế) | Tổng ghế | Sự kiện |",
+        "|---|---|---|---|---|",
+    ]
+    for entry in seated.values():
+        layout = entry["venue"]["layout"]
+        bands = ", ".join(f"{z['zoneCode']} {z['rowCount']}×{z['seatsPerRow']}" for z in layout["zones"])
+        total = sum(seating.capacity(z) for z in layout["zones"])
+        lines.append(f"| {entry['venue']['name']} ({entry['venue']['city']}) | {layout['size']} | {bands} | {total} | {len(entry['events'])} |")
+    if not seated:
+        lines.append("| — | | | | |")
+    with REPORT_MD.open("a", encoding="utf-8") as report:
+        report.write("\n".join(lines) + "\n")
 
 
 def write_report(raw, out, rejected, guessed, category_table, city_table, shifted, venue_source, venues, now) -> None:

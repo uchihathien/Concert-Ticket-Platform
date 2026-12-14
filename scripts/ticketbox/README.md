@@ -30,6 +30,18 @@ import_events.py     →  NexaTicket qua API, ghi data/imported.json       (nh�
 - Đọc JSON mà chính trang Ticketbox đang gọi (danh mục trang chủ, `api-v2.ticketbox.vn/gin/api/v2/events/{id}`)
   thay vì bóc HTML — ổn định hơn khi Ticketbox đổi giao diện.
 
+## Máy mới clone về: nạp sự kiện đã cào
+
+Không cần cào lại. Bật hệ thống trước (gateway `:8080`, Keycloak `:8081`), rồi từ gốc repo:
+
+```bash
+./scripts/ticketbox/nap-du-lieu.sh
+```
+
+Repo có sẵn `data/events.json` (dữ liệu thô) và `data/images-normalized/` (ảnh bìa). Script tạo
+`.venv`, chuẩn hoá lại (suất đã qua ngày được dời sang tuần tới theo hôm nay) rồi nhập qua API.
+Chạy lại không tạo trùng.
+
 ## Cài đặt
 
 Python 3.9+. Từ thư mục này:

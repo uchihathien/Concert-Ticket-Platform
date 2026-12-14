@@ -47,6 +47,9 @@ from tb_common import EVENTS_JSON, IMAGES_DIR, SCRAPE_LOG, USER_AGENT, load_json
 
 SITE = "https://ticketbox.vn"
 API = "https://api-v2.ticketbox.vn/gin/api/v2"
+# API của trang ticketbox.vn/search — liệt kê ĐỦ sự kiện sắp diễn theo trang, không chỉ vài chục
+# sự kiện trang chủ đang trưng.
+SEARCH = "https://api-v2.ticketbox.vn/search/v3/events"
 VN = timezone(timedelta(hours=7))
 
 # Những phản hồi JSON của trang chủ có chứa danh sách sự kiện.
@@ -197,10 +200,44 @@ def download_image(request, url: str | None, slug: str) -> str | None:
     return str(path.relative_to(IMAGES_DIR.parent))
 
 
+def search_candidates(request, max_pages: int) -> list[tuple[int, str | None]]:
+    """Sự kiện SẮP DIỄN theo API tìm kiếm, phân trang tới khi hết hoặc đủ `max_pages` trang."""
+    found: list[tuple[int, str | None]] = []
+    seen: set[int] = set()
+    for page_no in range(1, max_pages + 1):
+        pause()
+        response = request.get(
+            f"{SEARCH}?filter=upcoming&page={page_no}&limit=20",
+            headers={"Accept": "application/json", "Referer": f"{SITE}/search?q="},
+            timeout=30_000,
+        )
+        if not response.ok:
+            log_error(f"tìm kiếm trang {page_no}: HTTP {response.status}")
+            break
+        data = response.json().get("data") or {}
+        results = data.get("results") or []
+        for item in results:
+            event_id = item.get("id") if isinstance(item, dict) else None
+            if event_id and event_id not in seen:
+                seen.add(event_id)
+                found.append((event_id, None))
+        print(f"  trang tìm kiếm {page_no}: +{len(results)} (tổng {len(found)})")
+        if not results or not (data.get("pagination") or {}).get("hasMore"):
+            break
+    return found
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--limit", type=int, default=40, help="số sự kiện MỚI tối đa cần cào (mặc định 40)")
     parser.add_argument("--no-images", action="store_true", help="không tải ảnh bìa")
+    parser.add_argument(
+        "--nguon",
+        choices=("tim-kiem", "trang-chu"),
+        default="tim-kiem",
+        help="tim-kiem: duyệt hết sự kiện sắp diễn qua API tìm kiếm (mặc định); trang-chu: chỉ sự kiện trang chủ trưng",
+    )
+    parser.add_argument("--max-trang", type=int, default=30, help="số trang tìm kiếm tối đa, 20 sự kiện/trang")
     args = parser.parse_args()
 
     rules = robots()
@@ -241,7 +278,15 @@ def main() -> int:
         print("Mở trang chủ Ticketbox…")
         page.goto(f"{SITE}/", wait_until="networkidle", timeout=90_000)
         candidates = collect_candidates(listings)
-        print(f"Tìm thấy {len(candidates)} sự kiện trên trang chủ; đã có {len(events)} trong events.json.")
+        print(f"Trang chủ trưng {len(candidates)} sự kiện; đã có {len(events)} trong events.json.")
+        if args.nguon == "tim-kiem":
+            if not allowed(rules, f"{SITE}/search?q="):
+                print("robots.txt không cho phép trang tìm kiếm — dừng.", file=sys.stderr)
+                return 1
+            # Trang chủ xếp trước (xen kẽ thể loại), rồi tới phần còn lại của danh sách tìm kiếm.
+            homepage_ids = {event_id for event_id, _ in candidates}
+            candidates += [c for c in search_candidates(context.request, args.max_trang) if c[0] not in homepage_ids]
+            print(f"Tổng ứng viên: {len(candidates)}.")
 
         for event_id, _hint in candidates:
             if added >= args.limit:
