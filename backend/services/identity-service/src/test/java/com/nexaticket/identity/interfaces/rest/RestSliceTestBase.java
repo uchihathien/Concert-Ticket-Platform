@@ -16,6 +16,7 @@ import com.nexaticket.identity.application.command.OrganizationLifecycleHandler;
 import com.nexaticket.identity.application.command.RecordExternalAuditHandler;
 import com.nexaticket.identity.application.command.RevokeInvitationHandler;
 import com.nexaticket.identity.application.command.RevokeSessionsHandler;
+import com.nexaticket.identity.application.command.SavedEventsHandler;
 import com.nexaticket.identity.application.command.SendPasswordResetHandler;
 import com.nexaticket.identity.application.command.SetPurchaseLimitsHandler;
 import com.nexaticket.identity.application.command.StaffAccountHandler;
@@ -147,6 +148,9 @@ abstract class RestSliceTestBase {
 
     @MockitoBean
     protected CheckinAssignmentHandler checkinAssignments;
+
+    @MockitoBean
+    protected SavedEventsHandler savedEvents;
 
     private final Map<String, MembershipLookup.Principal> principals = new ConcurrentHashMap<>();
 
