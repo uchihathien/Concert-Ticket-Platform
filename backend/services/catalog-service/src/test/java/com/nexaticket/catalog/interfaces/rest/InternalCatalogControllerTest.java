@@ -48,6 +48,9 @@ class InternalCatalogControllerTest extends WebSliceBase {
     @MockitoBean
     CheckinSessionQuery checkin;
 
+    @MockitoBean
+    com.nexaticket.catalog.application.query.PromotionLookup promotions;
+
     @Test
     @DisplayName("giá: hoa hồng lấy từ cấu hình server, giảm giá 0, đúng tên field ordering đọc")
     void gia() throws Exception {
@@ -87,15 +90,19 @@ class InternalCatalogControllerTest extends WebSliceBase {
     }
 
     @Test
-    @DisplayName("có mã khuyến mãi: 422 PROMOTION_INVALID — câu trả lời dứt khoát, khác 404")
+    @DisplayName("mã không tồn tại: 422 PROMOTION_INVALID — câu trả lời dứt khoát, khác 404")
     void co_ma() throws Exception {
-        when(queries.sessionExists(SESSION)).thenReturn(true);
+        when(promotions.ownerOfSession(SESSION))
+                .thenReturn(
+                        java.util.Optional.of(new com.nexaticket.catalog.application.query.PromotionLookup.SessionOwner(
+                                UUID.randomUUID(), UUID.randomUUID())));
 
         mvc.perform(get("/internal/sessions/{id}/pricing", SESSION)
                         .header(InternalApiFilter.HEADER, INTERNAL_SECRET)
                         .param("promotionCode", "GIAM50"))
                 .andExpect(status().isUnprocessableEntity())
-                .andExpect(jsonPath("$.code").value(CatalogErrorCode.PROMOTION_INVALID.code()));
+                .andExpect(jsonPath("$.code").value(CatalogErrorCode.PROMOTION_INVALID.code()))
+                .andExpect(jsonPath("$.detail").value("Mã khuyến mãi không tồn tại"));
     }
 
     @Test

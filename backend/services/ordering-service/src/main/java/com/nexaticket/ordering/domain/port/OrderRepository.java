@@ -51,6 +51,22 @@ public interface OrderRepository {
      */
     List<Order> claimExpired(Instant now, int batchSize);
 
+    /**
+     * Khoá theo mã khuyến mãi tới hết transaction. Hai khách cùng giành lượt cuối của một mã thì
+     * người sau đợi người trước ghi xong rồi mới đếm, nên không cùng lọt.
+     */
+    void lockPromotion(UUID promotionId);
+
+    /**
+     * Số đơn đang giữ một lượt của mã: chờ thanh toán, đã trả, hoặc đang chờ xử lý tay. Đơn hết hạn
+     * hay bị huỷ tự trả lượt — không cần luồng hoàn lượt riêng.
+     *
+     * @param userId null để đếm mọi khách
+     */
+    int countPromotionUses(UUID promotionId, UUID userId);
+
+    void attachPromotion(UUID orderId, UUID promotionId);
+
     class DuplicateHoldException extends RuntimeException {
         public DuplicateHoldException(Throwable cause) {
             super("Lần giữ chỗ này đã có đơn hàng", cause);

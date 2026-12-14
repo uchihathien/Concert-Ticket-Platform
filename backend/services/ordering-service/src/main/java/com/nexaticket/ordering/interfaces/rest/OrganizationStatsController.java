@@ -2,6 +2,7 @@
 package com.nexaticket.ordering.interfaces.rest;
 
 import com.nexaticket.kernel.access.Permission;
+import com.nexaticket.ordering.application.query.PromotionUsage;
 import com.nexaticket.ordering.application.query.SalesStats;
 import com.nexaticket.ordering.application.query.SalesStatsQuery;
 import com.nexaticket.platform.security.annotation.RequiresPermission;
@@ -30,9 +31,17 @@ import org.springframework.web.bind.annotation.RestController;
 public class OrganizationStatsController {
 
     private final SalesStatsQuery stats;
+    private final PromotionUsage.Reader promotionUsage;
 
-    public OrganizationStatsController(SalesStatsQuery stats) {
+    public OrganizationStatsController(SalesStatsQuery stats, PromotionUsage.Reader promotionUsage) {
         this.stats = stats;
+        this.promotionUsage = promotionUsage;
+    }
+
+    /** Lượt dùng và doanh thu theo từng mã khuyến mãi, mọi thời điểm. */
+    @GetMapping("/promotions")
+    public List<PromotionUsage> promotions(@PathVariable UUID organizationId) {
+        return promotionUsage.ofOrganization(organizationId);
     }
 
     @GetMapping("/summary")

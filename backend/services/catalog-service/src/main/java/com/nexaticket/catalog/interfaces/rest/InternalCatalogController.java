@@ -67,7 +67,13 @@ public class InternalCatalogController {
      * record của tầng application. Đổi tên field ở đây là làm hỏng checkout ở runtime, và không có
      * gì lúc biên dịch báo cho biết.
      */
-    public record PricingResponse(int commissionBps, long discountVnd) {}
+    public record PricingResponse(
+            int commissionBps,
+            long discountVnd,
+            UUID promotionId,
+            String promotionCode,
+            Integer promotionUsageLimit,
+            Integer promotionPerCustomerLimit) {}
 
     /**
      * @param promotionCode có thể vắng mặt hoặc rỗng. Chuỗi rỗng được coi như không nhập gì:
@@ -84,6 +90,13 @@ public class InternalCatalogController {
             @RequestParam(defaultValue = "0") long subtotalVnd) {
 
         PricingQuery.Pricing resolved = pricing.resolve(eventSessionId, promotionCode, subtotalVnd);
-        return new PricingResponse(resolved.commissionBps(), resolved.discountVnd());
+        PricingQuery.AppliedPromotion promo = resolved.promotion();
+        return new PricingResponse(
+                resolved.commissionBps(),
+                resolved.discountVnd(),
+                promo == null ? null : promo.promotionId(),
+                promo == null ? null : promo.code(),
+                promo == null ? null : promo.usageLimit(),
+                promo == null ? null : promo.perCustomerLimit());
     }
 }

@@ -19,6 +19,7 @@ import com.nexaticket.catalog.domain.model.ConcertTemplate;
 import com.nexaticket.catalog.domain.model.Event;
 import com.nexaticket.catalog.domain.model.EventSession;
 import com.nexaticket.catalog.domain.model.EventStatus;
+import com.nexaticket.catalog.domain.model.Promotion;
 import com.nexaticket.catalog.domain.model.Slug;
 import com.nexaticket.catalog.domain.model.TemplateStatus;
 import com.nexaticket.catalog.domain.model.TemplateZone;
@@ -86,12 +87,19 @@ class CatalogReadModelsTest {
     @Mock
     ConcertTemplateRepository templates;
 
+    @Mock
+    PromotionLookup promotions;
+
     @Nested
     @DisplayName("Giá cho ordering")
     class GiaChoOrdering {
 
         private PricingQuery pricing() {
-            return new PricingQuery(queries, new CatalogProperties(0, 0, 0, 0, 750, false, null));
+            return new PricingQuery(
+                    queries,
+                    new CatalogProperties(0, 0, 0, 0, 750, false, null),
+                    promotions,
+                    java.time.Clock.fixed(java.time.Instant.parse("2026-12-14T00:00:00Z"), java.time.ZoneOffset.UTC));
         }
 
         @Test
@@ -117,14 +125,83 @@ class CatalogReadModelsTest {
         }
 
         @Test
-        @DisplayName("có mã khuyến mãi (chưa hỗ trợ): 422 PROMOTION_INVALID, không âm thầm bỏ qua")
-        void co_ma() {
+        @DisplayName("mã không tồn tại trong tổ chức của suất: 422 PROMOTION_INVALID, không âm thầm bỏ qua")
+        void ma_khong_ton_tai() {
             UUID session = UUID.randomUUID();
-            when(queries.sessionExists(session)).thenReturn(true);
+            UUID org = UUID.randomUUID();
+            when(promotions.ownerOfSession(session))
+                    .thenReturn(java.util.Optional.of(new PromotionLookup.SessionOwner(UUID.randomUUID(), org)));
+            when(promotions.findByCode(org, "GIAM50")).thenReturn(java.util.Optional.empty());
 
             assertThatThrownBy(() -> pricing().resolve(session, "GIAM50", 1_000))
                     .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.errorCode())
                             .isEqualTo(CatalogErrorCode.PROMOTION_INVALID));
+        }
+
+        @Test
+        @DisplayName("mã hợp lệ: trả số tiền giảm cùng id và giới hạn lượt cho Ordering")
+        void ma_hop_le() {
+            UUID session = UUID.randomUUID();
+            UUID org = UUID.randomUUID();
+            UUID event = UUID.randomUUID();
+            Promotion promo = Promotion.create(
+                    org,
+                    new Promotion.Terms(
+                            "GIAM10",
+                            "Giảm 10%",
+                            null,
+                            Promotion.DiscountType.PERCENT,
+                            10,
+                            null,
+                            0,
+                            event,
+                            null,
+                            null,
+                            100,
+                            1,
+                            true),
+                    java.time.Instant.EPOCH);
+            when(promotions.ownerOfSession(session))
+                    .thenReturn(java.util.Optional.of(new PromotionLookup.SessionOwner(event, org)));
+            when(promotions.findByCode(org, "giam10")).thenReturn(java.util.Optional.of(promo));
+
+            PricingQuery.Pricing result = pricing().resolve(session, "giam10", 1_000_000);
+
+            assertThat(result.discountVnd()).isEqualTo(100_000);
+            assertThat(result.promotion()).isEqualTo(new PricingQuery.AppliedPromotion(promo.id(), "GIAM10", 100, 1));
+        }
+
+        @Test
+        @DisplayName("mã không thoả điều kiện: 422 kèm lý do tiếng Việt")
+        void ma_het_han() {
+            UUID session = UUID.randomUUID();
+            UUID org = UUID.randomUUID();
+            Promotion promo = Promotion.create(
+                    org,
+                    new Promotion.Terms(
+                            "HETHAN",
+                            "Cũ",
+                            null,
+                            Promotion.DiscountType.FIXED_AMOUNT,
+                            50_000,
+                            null,
+                            0,
+                            null,
+                            null,
+                            java.time.Instant.parse("2026-01-01T00:00:00Z"),
+                            null,
+                            null,
+                            true),
+                    java.time.Instant.EPOCH);
+            when(promotions.ownerOfSession(session))
+                    .thenReturn(java.util.Optional.of(new PromotionLookup.SessionOwner(UUID.randomUUID(), org)));
+            when(promotions.findByCode(org, "HETHAN")).thenReturn(java.util.Optional.of(promo));
+
+            assertThatThrownBy(() -> pricing().resolve(session, "HETHAN", 1_000_000))
+                    .isInstanceOfSatisfying(ApiException.class, e -> {
+                        assertThat(e.errorCode()).isEqualTo(CatalogErrorCode.PROMOTION_INVALID);
+                        assertThat(e.getMessage()).contains("hết hạn");
+                    });
         }
 
         @Test

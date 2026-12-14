@@ -62,6 +62,9 @@ class OrganizationStatsControllerTest {
     private SalesStatsQuery stats;
 
     @MockitoBean
+    private com.nexaticket.ordering.application.query.PromotionUsage.Reader promotionUsage;
+
+    @MockitoBean
     private JwtDecoder jwtDecoder;
 
     private UUID manager() {
