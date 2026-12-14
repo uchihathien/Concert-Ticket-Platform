@@ -142,6 +142,8 @@ public class ToolDispatcher {
      * @param turn phiên và người hỏi của lượt đang chạy — tool đặt vé cần, và mô hình không được điền
      */
     public DispatchResult dispatch(TurnContext turn, ToolInvocation call) {
+        // DEBUG: tham số mô hình đã chọn — cách duy nhất để biết vì sao một lần tra ra rỗng.
+        log.debug("Tool {} {}", call.toolName(), call.arguments());
         DispatchResult result = run(turn, call);
         metrics.recordTool(call.toolName(), result.outcome().failed() ? "failed" : "ok");
         return result;
@@ -571,9 +573,12 @@ public class ToolDispatcher {
         String query = call.stringArg("query");
         String city = call.stringArg("city");
         String category = call.stringArg("category");
+        EventLookup.DateWindow window = EventLookup.dateWindow(call.stringArg("fromDate"), call.stringArg("toDate"))
+                .orElse(null);
 
         try {
-            List<EventBrief> found = catalog.searchEvents(query, city, category, 5);
+            Integer maxPrice = call.intArg("maxPrice");
+            List<EventBrief> found = search(query, city, category, window, maxPrice);
             if (found.isEmpty()) {
                 return DispatchResult.of(ToolOutcome.ok(
                         call.callId(),
@@ -583,9 +588,18 @@ public class ToolDispatcher {
                                 "reason",
                                 AnswerGrounding.REASON_NO_EVENT_MATCH,
                                 "hint",
-                                "Thử lại với ít chữ hơn trong query, hoặc bỏ trống city. "
-                                        + "Nếu vẫn không có thì nói thẳng với khách là NexaTicket "
-                                        + "chưa bán vé sự kiện này."))));
+                                maxPrice != null
+                                        ? "Không có sự kiện nào có vé từ " + maxPrice + "đ trở xuống khớp điều kiện. "
+                                                + "Nói thật với khách và gợi ý nới ngân sách."
+                                        : window != null
+                                                ? "Không có sự kiện nào có suất trong khoảng " + window.from() + " – "
+                                                        + window.to()
+                                                        + " khớp điều kiện. Nói thật với khách và gợi ý bỏ "
+                                                        + "điều kiện ngày, KHÔNG tự đưa sự kiện ngoài khoảng ngày như thể "
+                                                        + "nó nằm trong khoảng ấy."
+                                                : "Thử lại với ít chữ hơn trong query, hoặc bỏ trống city. "
+                                                        + "Nếu vẫn không có thì nói thẳng với khách là NexaTicket "
+                                                        + "chưa bán vé sự kiện này."))));
             }
             Map<String, Object> out = new LinkedHashMap<>();
             out.put("found", true);
@@ -605,6 +619,71 @@ public class ToolDispatcher {
                     "Hệ thống danh mục tạm thời không phản hồi. ĐỪNG nói là không có sự kiện nào — "
                             + "hãy mời khách thử lại sau ít phút."));
         }
+    }
+
+    /**
+     * Tìm có chịu lỗi chính tả thành phố, và lọc được theo ngày.
+     *
+     * <p>Chỉ có tên: dùng bộ lọc của catalog (đã bỏ dấu), không ra thì dò tên trên cả danh mục. Có thành
+     * phố, nhóm hay ngày mà không có tên: lọc tại chỗ trên danh mục đang bán — bộ lọc city của catalog
+     * so khớp đúng từng ký tự, còn ở đây "Sài Gòn" và "TP. Hồ Chí Minh" là một.
+     */
+    /**
+     * Số sự kiện đưa cho mô hình mỗi lần tìm. Bằng đúng luật "liệt kê tối đa 3 mục" của prompt: đưa 5
+     * thì mô hình 7B liệt kê đủ 5, câu trả lời chạm trần num_predict (bị cắt cụt) và mất ~35 giây
+     * chỉ để sinh chữ ở ~9 token/giây.
+     */
+    static final int SEARCH_RESULTS = 3;
+
+    List<EventBrief> search(String query, String city, String category, EventLookup.DateWindow window) {
+        return search(query, city, category, window, null);
+    }
+
+    /**
+     * @param maxPrice trần của giá thấp nhất ("dưới 300 nghìn"), null là không lọc. Lọc TRƯỚC khi cắt
+     *     còn {@link #SEARCH_RESULTS} mục: cắt trước thì ba sự kiện gần nhất có thể đều đắt hơn ngân sách,
+     *     và mô hình kết luận "không có" trong khi danh mục có hàng chục cái vừa túi tiền.
+     */
+    List<EventBrief> search(
+            String query, String city, String category, EventLookup.DateWindow window, Integer maxPrice) {
+        java.util.function.Predicate<EventBrief> affordable =
+                e -> maxPrice == null || (e.fromPriceVnd() != null && e.fromPriceVnd() <= maxPrice);
+        boolean hasQuery = query != null && !query.isBlank();
+        if (!hasQuery) {
+            return EventLookup.filter(catalog.listOnSale(), city, category, window, Integer.MAX_VALUE).stream()
+                    .filter(affordable)
+                    .limit(SEARCH_RESULTS)
+                    .toList();
+        }
+        List<EventBrief> found = catalog.searchEvents(query, city, category, maxPrice == null ? 5 : 60);
+        if (found.isEmpty()) {
+            List<EventBrief> scope = EventLookup.filter(catalog.listOnSale(), city, category, null, Integer.MAX_VALUE);
+            found = EventLookup.mentionedByName(query, scope);
+        }
+        if (window != null) {
+            found = found.stream()
+                    .filter(e -> window.contains(e.nextSessionAt()))
+                    .toList();
+        }
+        return found.stream().filter(affordable).limit(SEARCH_RESULTS).toList();
+    }
+
+    /** Danh mục đang bán, cho phần tra trước ({@link TurnPrefetch}). */
+    List<EventBrief> listOnSale() {
+        return catalog.listOnSale();
+    }
+
+    /** Kết quả dạng findEvents cho những sự kiện code đã tự dò ra trong câu khách. */
+    DispatchResult describeEvents(String callId, List<EventBrief> found) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        out.put("found", true);
+        out.put("count", found.size());
+        out.put("events", found.stream().map(ToolDispatcher::describe).toList());
+        return new DispatchResult(
+                ToolOutcome.ok(callId, write(out)),
+                found.stream()
+                        .map(event -> new EventRef(event.slug(), event.title()))
+                        .toList());
     }
 
     private DispatchResult getEventDetails(ToolInvocation call) {
@@ -641,11 +720,39 @@ public class ToolDispatcher {
         }
     }
 
+    /**
+     * Quy định của một sự kiện, theo slug (thứ mô hình có từ findEvents) hoặc eventId.
+     *
+     * <p>Bản trước CHỈ nhận eventId dạng UUID — mà không tool nào trả eventId cho mô hình, nên tool này
+     * chưa bao giờ chạy được. Slug được đổi ra eventId qua suất diễn đầu tiên của sự kiện (catalog công
+     * khai không trả id sự kiện, còn đường nội bộ /internal/sessions/{id} thì có).
+     */
     private DispatchResult getEventRules(ToolInvocation call) {
         UUID eventId = parseUuid(call.stringArg("eventId"));
+        String slug = call.stringArg("slug");
+        if (eventId == null && slug != null && !slug.isBlank()) {
+            try {
+                eventId = catalog.findEventBySlug(slug.trim())
+                        .flatMap(detail -> detail.sessions().stream().findFirst())
+                        .flatMap(session -> catalog.findSessionEvent(session.id()))
+                        .map(SessionEvent::eventId)
+                        .orElse(null);
+            } catch (RemoteCallException e) {
+                log.warn("Không đổi được slug {} ra mã sự kiện: {}", slug, e.getMessage());
+                return DispatchResult.of(ToolOutcome.error(
+                        call.callId(), "Hệ thống danh mục tạm thời không phản hồi. Mời khách thử lại sau ít phút."));
+            }
+        }
         if (eventId == null) {
-            return DispatchResult.of(
-                    ToolOutcome.ok(call.callId(), write(Map.of("found", false, "reason", "MÃ SỰ KIỆN KHÔNG HỢP LỆ"))));
+            return DispatchResult.of(ToolOutcome.ok(
+                    call.callId(),
+                    write(Map.of(
+                            "found",
+                            false,
+                            "reason",
+                            "CHƯA XÁC ĐỊNH ĐƯỢC SỰ KIỆN",
+                            "hint",
+                            "Gọi findEvents để lấy slug của sự kiện khách nói, rồi gọi lại getEventRules với slug."))));
         }
         Optional<EventRules> rules = knowledge.findRules(eventId);
         return DispatchResult.of(rules.map(r -> {
@@ -660,7 +767,15 @@ public class ToolDispatcher {
                 })
                 .orElseGet(() -> ToolOutcome.ok(
                         call.callId(),
-                        write(Map.of("found", false, "reason", "CHƯA CÓ QUY ĐỊNH ĐƯỢC CÔNG BỐ CHO SỰ KIỆN NÀY")))));
+                        write(Map.of(
+                                "found",
+                                false,
+                                "reason",
+                                "CHƯA CÓ QUY ĐỊNH RIÊNG CHO SỰ KIỆN NÀY",
+                                "hint",
+                                "Nói với khách là ban tổ chức chưa công bố quy định riêng; nêu quy định CHUNG của "
+                                        + "NexaTicket nếu có trong tài liệu, và mời khách xem trang sự kiện hoặc gặp "
+                                        + "nhân viên hỗ trợ. KHÔNG tự đoán độ tuổi hay vật phẩm được mang vào.")))));
     }
 
     private static String describeRefund(EventRules rules) {
@@ -688,6 +803,9 @@ public class ToolDispatcher {
             out.put("fromPriceVnd", event.fromPriceVnd());
         }
         out.put("sessionCount", event.sessionCount());
+        if (event.nextSessionAt() == null) {
+            out.put("onSale", "KHÔNG — sự kiện đã diễn ra hết, không còn bán vé. ĐỪNG mời khách đặt vé hay báo giá.");
+        }
         // Nhiều suất thì nói THẲNG trong dữ liệu rằng ngày của các suất còn lại không có ở đây.
         //
         // Đo được lỗi thật: sự kiện hai suất (2/10 và 9/10) chỉ trả về ngày suất gần nhất kèm
@@ -736,6 +854,11 @@ public class ToolDispatcher {
                             s.put("sessionId", session.id());
                             if (session.startsAt() != null) {
                                 s.put("startsVietnamTime", VN_TIME.format(session.startsAt()));
+                                // Nói thẳng trong dữ liệu: mô hình từng báo giá một suất đã diễn hai tháng
+                                // trước như thể còn bán.
+                                if (session.startsAt().isBefore(java.time.Instant.now())) {
+                                    s.put("status", "ĐÃ DIỄN RA — không còn bán vé");
+                                }
                             }
                             if (session.salesCloseAt() != null) {
                                 s.put("ticketSalesCloseVietnamTime", VN_TIME.format(session.salesCloseAt()));
@@ -754,6 +877,14 @@ public class ToolDispatcher {
                             return s;
                         })
                         .toList());
+        boolean anyUpcoming = event.sessions().stream()
+                .anyMatch(session ->
+                        session.startsAt() != null && session.startsAt().isAfter(java.time.Instant.now()));
+        if (!anyUpcoming) {
+            out.put(
+                    "onSale",
+                    "KHÔNG — mọi suất đã diễn ra. Nói rõ với khách là sự kiện đã kết thúc, ĐỪNG báo giá như còn bán.");
+        }
         out.put("customerUrl", "/events/" + event.slug());
         return out;
     }

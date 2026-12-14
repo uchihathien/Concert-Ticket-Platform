@@ -82,7 +82,7 @@ class PlaceOrderHandlerTest {
                 payments,
                 new OrderTransactions(orders, sagas, outbox),
                 Clock.fixed(NOW, ZoneOffset.UTC),
-                new OrderingProperties(WINDOW, Duration.ofSeconds(2)));
+                new OrderingProperties(WINDOW, Duration.ofSeconds(2), Duration.ofSeconds(15)));
 
         when(orders.findByHoldId(holdId)).thenReturn(Optional.empty());
         when(inventory.reserve(any(), eq(holdId), eq(userId))).thenReturn(reservation(1_500_000L, 1_500_000L));

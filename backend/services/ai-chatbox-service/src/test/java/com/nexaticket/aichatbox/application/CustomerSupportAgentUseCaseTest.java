@@ -305,7 +305,7 @@ class CustomerSupportAgentUseCaseTest {
 
         assertThat(reply.answer()).startsWith("Sự kiện \"Đêm nhạc Trịnh\" diễn ra ở Nhà hát Lớn");
         assertThat(reply.answer()).doesNotContain("[");
-        assertThat(reply.toolsUsed()).containsExactly(SupportAgentTools.FIND_EVENTS);
+        assertThat(reply.toolsUsed()).startsWith(SupportAgentTools.FIND_EVENTS);
         assertThat(llm.calls).hasValue(3);
         // Chỉ câu khách hỏi và câu trả lời cuối được lưu — bản nháp hỏng và lời nhắc nội bộ thì không.
         assertThat(history.transcript(sessionId, userId, 10))
@@ -334,9 +334,10 @@ class CustomerSupportAgentUseCaseTest {
 
         AgentReply reply = agent.executeAgentProcess(sessionId, userId, "có nhạc Trịnh Công Sơn không");
 
-        assertThat(reply.answer())
-                .isEqualTo(SupportAgentPrompts.unverifiedAnswerMessage(AnswerShapeGuard.UNLOOKED_EVENT));
-        assertThat(reply.answer()).doesNotContain("Sự kiện âm nhạc Trịnh Công Sơn");
+        // "nhạc Trịnh" khớp một sự kiện có thật — hệ thống đã tra sẵn nó. Mô hình vẫn hai lần tự đặt tên thì
+        // khách nhận danh sách sự kiện THẬT kèm đường dẫn, không phải cái tên bịa.
+        assertThat(reply.answer()).startsWith(SupportAgentPrompts.foundEventsFallback(false));
+        assertThat(reply.answer()).contains("/events/").doesNotContain("Sự kiện âm nhạc Trịnh Công Sơn");
     }
 
     @Test

@@ -509,6 +509,29 @@ class AnthropicLlmAdapterCoverageTest {
         }
 
         @Test
+        @DisplayName("tên tool bị cổng trung gian thêm đuôi _ide thì gỡ về tên đã khai")
+        void ten_tool_bi_doi_duoc_go_duoi() {
+            assertThat(AnthropicLlmAdapter.canonicalToolName("findEvents_ide")).isEqualTo("findEvents");
+            assertThat(AnthropicLlmAdapter.canonicalToolName("findEvents")).isEqualTo("findEvents");
+            assertThat(AnthropicLlmAdapter.canonicalToolName(null)).isNull();
+        }
+
+        @Test
+        @DisplayName("base URL: trống thì gọi thẳng Anthropic, có đuôi /v1 thì cắt bỏ")
+        void base_url_duoc_chuan_hoa() {
+            assertThat(new AnthropicProperties("k", null, null, null, null, "  ").baseUrl())
+                    .isNull();
+            assertThat(new AnthropicProperties("k", null, null, null, null, "https://proxy.example/v1/").baseUrl())
+                    .isEqualTo("https://proxy.example");
+            assertThat(new AnthropicProperties("k", null, null, null, null, "https://proxy.example").baseUrl())
+                    .isEqualTo("https://proxy.example");
+            assertThat(new AnthropicClientConfig()
+                            .anthropicClient(
+                                    new AnthropicProperties("k", null, null, null, null, "https://proxy.example/v1")))
+                    .isNotNull();
+        }
+
+        @Test
         @DisplayName("có khoá thì dựng được client")
         void co_khoa_thi_dung_duoc_client() {
             AnthropicClient client =

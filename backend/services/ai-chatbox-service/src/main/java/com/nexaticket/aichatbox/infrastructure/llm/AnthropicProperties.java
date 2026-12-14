@@ -19,13 +19,17 @@ import org.springframework.boot.context.properties.bind.ConstructorBinding;
  * @param maxRetries số lần SDK tự thử lại. Mặc định của SDK là 2 — mỗi lời gọi thành tới 3 × {@code
  *     timeout}, và ngân sách thời gian của một lượt (xem {@code spring.mvc.async} trong
  *     application.yml) phải tính cả nó. Khai tường minh để con số đó là của ta, không phải của SDK.
+ * @param baseUrl địa chỉ API khác với mặc định {@code https://api.anthropic.com} — một cổng trung
+ *     gian nói cùng định dạng Messages API. Để trống là gọi thẳng Anthropic. Có hay không có đuôi
+ *     {@code /v1} đều được: SDK tự thêm {@code /v1/messages}, nên đuôi đó bị cắt bỏ.
  */
 @ConfigurationProperties(prefix = "nexaticket.aichatbox.anthropic")
-public record AnthropicProperties(String apiKey, Long maxTokens, String effort, Duration timeout, Integer maxRetries) {
+public record AnthropicProperties(
+        String apiKey, Long maxTokens, String effort, Duration timeout, Integer maxRetries, String baseUrl) {
 
     /** Bốn tham số như trước khi có {@code maxRetries} — giữ cho chỗ dựng tay (test) không phải đổi. */
     public AnthropicProperties(String apiKey, Long maxTokens, String effort, Duration timeout) {
-        this(apiKey, maxTokens, effort, timeout, null);
+        this(apiKey, maxTokens, effort, timeout, null, null);
     }
 
     // Hai hàm dựng ⇒ phải chỉ cho binder hàm nào, nếu không cấu hình không được nạp.
@@ -42,6 +46,11 @@ public record AnthropicProperties(String apiKey, Long maxTokens, String effort, 
         }
         if (timeout == null) {
             timeout = Duration.ofSeconds(60);
+        }
+        if (baseUrl == null || baseUrl.isBlank()) {
+            baseUrl = null;
+        } else {
+            baseUrl = baseUrl.strip().replaceAll("/+$", "").replaceAll("/v1$", "");
         }
     }
 }

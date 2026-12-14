@@ -200,6 +200,64 @@ class ChatBookingFlowTest {
     }
 
     @Test
+    void go_tay_hang_re_nhat_thi_chon_hang_gia_thap_nhat() {
+        seatsLeft.put(evening, Map.of("A", 12, "GA", 30));
+        ActionCard.Choices sessionChips =
+                (ActionCard.Choices) say("cho mình 2 vé đêm nhạc Trịnh").card();
+        say(eveningChip(sessionChips).value());
+
+        ChatBookingFlow.Turn proposed = say("Hạng rẻ nhất nhé");
+
+        ActionCard.BookingProposal card = (ActionCard.BookingProposal) proposed.card();
+        assertThat(card.zoneCode()).isEqualTo("GA");
+    }
+
+    @Test
+    void thanh_pho_trong_cau_dat_ve_loc_bot_su_kien_o_noi_khac() {
+        FakeCommerce.Catalog twoCities = new FakeCommerce.Catalog() {
+            @Override
+            public List<EventBrief> searchEvents(String query, String city, String category, int limit) {
+                return List.of(
+                        new EventBrief(
+                                "dem-nhac-trinh-mua-dong",
+                                "Đêm nhạc Trịnh — Mùa Đông",
+                                null,
+                                "Huế",
+                                null,
+                                Instant.parse("2026-12-20T12:30:00Z"),
+                                380_000L,
+                                1),
+                        new EventBrief(
+                                "dem-nhac-trinh",
+                                "Đêm nhạc Trịnh",
+                                null,
+                                "TP. Hồ Chí Minh",
+                                null,
+                                Instant.parse("2027-01-09T12:30:00Z"),
+                                400_000L,
+                                1));
+            }
+        };
+        ChatBookingFlow cityFlow = new ChatBookingFlow(
+                twoCities,
+                sessionId -> Map.of(),
+                proposalUseCase,
+                proposals,
+                drafts,
+                ordering,
+                new FakeCommerce.Credentials(),
+                clock);
+
+        ChatBookingFlow.Turn turn = cityFlow.handle(chatSessionId, userId, "Mình muốn đặt 2 vé đêm nhạc Trịnh ở Huế")
+                .orElseThrow();
+
+        assertThat(turn.answer()).doesNotContain("Mình tìm thấy 2 sự kiện");
+        if (turn.card() instanceof ActionCard.Choices chips) {
+            assertThat(chips.step()).isNotEqualTo("EVENT");
+        }
+    }
+
+    @Test
     void doi_lua_chon_huy_de_xuat_va_hoi_lai_khu() {
         ActionCard.Choices sessions =
                 (ActionCard.Choices) say("cho mình 2 vé đêm nhạc Trịnh").card();

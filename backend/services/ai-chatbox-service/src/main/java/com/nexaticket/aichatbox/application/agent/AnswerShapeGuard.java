@@ -53,6 +53,24 @@ public final class AnswerShapeGuard {
     public static final String FOREIGN_SCRIPT = "FOREIGN_SCRIPT";
     public static final String UNLOOKED_EVENT = "UNLOOKED_EVENT";
     public static final String UNBACKED_PROPOSAL = "UNBACKED_PROPOSAL";
+    public static final String UNSOURCED_PRICE = "UNSOURCED_PRICE";
+    public static final String TOOL_MARKUP = "TOOL_MARKUP";
+    public static final String EMPTY_PROMISE = "EMPTY_PROMISE";
+    public static final String ASKS_INTERNAL_ID = "ASKS_INTERNAL_ID";
+    public static final String DENIED_WITHOUT_LOOKUP = "DENIED_WITHOUT_LOOKUP";
+    public static final String IGNORED_KNOWLEDGE = "IGNORED_KNOWLEDGE";
+
+    /**
+     * Nguồn ngoài kết quả tool của vòng ReAct.
+     *
+     * @param knowledgeText nội dung các đoạn tri thức và khối tra sẵn của lượt — số tiền trong đó có nguồn
+     * @param prefetchedTools callId → tên tool của những kết quả {@code TurnPrefetch} tra sẵn
+     * @param knowledgeRetrieved lượt này có lấy được đoạn tri thức nào không
+     */
+    public record Sources(String knowledgeText, Map<String, String> prefetchedTools, boolean knowledgeRetrieved) {
+
+        static final Sources NONE = new Sources("", Map.of(), false);
+    }
 
     public sealed interface Verdict permits Pass, Rejected {}
 
@@ -106,12 +124,23 @@ public final class AnswerShapeGuard {
             List<ToolOutcome> outcomes,
             List<Exchange> priorTurns,
             List<Exchange> thisTurn) {
+        return check(answer, userQuery, outcomes, priorTurns, thisTurn, Sources.NONE);
+    }
+
+    public static Verdict check(
+            String answer,
+            String userQuery,
+            List<ToolOutcome> outcomes,
+            List<Exchange> priorTurns,
+            List<Exchange> thisTurn,
+            Sources sources) {
         if (answer == null || answer.isBlank()) {
             return new Pass();
         }
         String query = userQuery == null ? "" : userQuery;
 
-        String slot = firstPlaceholder(answer, query);
+        String payloads = payloadText(outcomes);
+        String slot = firstPlaceholder(answer, query, payloads + "\n" + sources.knowledgeText());
         if (slot != null) {
             return new Rejected(
                     TEMPLATE_PLACEHOLDER,
@@ -120,7 +149,6 @@ public final class AnswerShapeGuard {
                             + "câu trả lời đầy đủ, không dùng ngoặc vuông. Tra không ra thì nói thẳng là chưa thấy."));
         }
 
-        String payloads = payloadText(outcomes);
         if (hasStrayCjk(answer, query, payloads)) {
             return new Rejected(
                     FOREIGN_SCRIPT,
@@ -138,6 +166,11 @@ public final class AnswerShapeGuard {
                             + "tool từ chối thì nói lại lý do cho khách."));
         }
 
+        Verdict extra = checkBehaviour(answer, query, outcomes, payloads, priorTurns, thisTurn, sources);
+        if (extra instanceof Rejected) {
+            return extra;
+        }
+
         String unsourced = firstUnsourcedEvent(answer, query, outcomes, payloads, priorTurns, thisTurn);
         if (unsourced != null) {
             return new Rejected(
@@ -147,6 +180,202 @@ public final class AnswerShapeGuard {
                             + "và chỉ dùng đúng tên, ngày, giá mà tool trả về."));
         }
         return new Pass();
+    }
+
+    // --- Các lỗi đo được ở lần chat thử 13/12 ---------------------------------------------------------
+
+    /** Lệnh gọi tool bị in ra thành chữ: "&lt;tools&gt;&lt;/tools&gt;", "&lt;tool_call&gt;", JSON có "name". */
+    private static final Pattern TOOL_MARKUP_SHAPE = Pattern.compile(
+            "</?\\s*tools?\\s*>|</?\\s*tool_call\\s*>|\"name\"\\s*:\\s*\"(find|get|propose|request|report|escalate|remember|forget)[A-Za-z]*\""
+                    // Mô hình chép khoá JSON của kết quả tool ra câu trả lời: khách nhận đúng "found: false".
+                    + "|(?i)\\bfound\"?\\s*:\\s*(true|false)\\b");
+
+    /** "mình sẽ tìm …, bạn đợi chút nhé" — hứa tra mà không tra. Trên chữ đã gập dấu. */
+    private static final Pattern PROMISE =
+            Pattern.compile("\\b(minh|toi|em) (se|dang|di|xin phep) (tim|tra|kiem tra|xem|tim kiem|tra cuu)\\b");
+
+    private static final Pattern WAIT = Pattern.compile(
+            "\\b(doi|cho) (ti|chut|mot chut|xiu|lat|giay lat)\\b|\\b(mot chut|chut|it) thoi gian\\b|\\bvui long cho\\b"
+                    + "|\\bxin cho\\b|\\bse (bao lai|phan hoi|tra loi) (sau|ngay)\\b");
+
+    /** Nói "không có / chưa thấy sự kiện". Trên chữ đã gập dấu. */
+    private static final Pattern DENIAL = Pattern.compile(
+            "\\b(chua|khong) (thay|tim thay|co)( co)? (su kien|show|chuong trinh)|chua ban ve|khong ban ve");
+
+    /** Nói "không có thông tin / chính sách". Trên chữ đã gập dấu. */
+    private static final Pattern NO_INFO =
+            Pattern.compile("\\b(chua|khong) (thay|co|tra duoc|tim thay) (thong tin|chinh sach|quy dinh)");
+
+    /** Số tiền trong câu: 380.000đ, 450000 VND, 450 nghìn, 450k, 1,2 triệu. */
+    private static final Pattern MONEY_FULL =
+            Pattern.compile("(\\d{1,3}(?:[.,]\\d{3})+|\\d{4,})\\s*(đồng|đ|vnd|vnđ|₫)", Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern MONEY_THOUSANDS =
+            Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s*(nghìn|ngàn|k)\\b", Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern MONEY_MILLIONS =
+            Pattern.compile("(\\d+(?:[.,]\\d+)?)\\s*(triệu|tr)\\b", Pattern.CASE_INSENSITIVE);
+
+    private static final Pattern NUMBER = Pattern.compile("\\d{1,3}(?:[.,]\\d{3})+|\\d+");
+
+    private static Verdict checkBehaviour(
+            String answer,
+            String query,
+            List<ToolOutcome> outcomes,
+            String payloads,
+            List<Exchange> priorTurns,
+            List<Exchange> thisTurn,
+            Sources sources) {
+        String folded = TextFolding.fold(answer).replaceAll("[^\\p{L}\\p{N}]+", " ");
+        boolean calledTools = thisTurn.stream().anyMatch(e -> e instanceof Exchange.AssistantRequestedTools);
+        Map<String, String> names = new HashMap<>(sources.prefetchedTools());
+        names.putAll(toolNamesByCallId(thisTurn));
+
+        if (TOOL_MARKUP_SHAPE.matcher(answer).find()) {
+            return new Rejected(
+                    TOOL_MARKUP,
+                    note("câu trả lời vừa rồi in lệnh gọi tool ra thành chữ. Muốn tra thì GỌI TOOL thật (findEvents, "
+                            + "getEventDetails…); có dữ liệu rồi thì viết câu trả lời bình thường cho khách."));
+        }
+        if (!calledTools
+                && PROMISE.matcher(folded).find()
+                && WAIT.matcher(folded).find()) {
+            return new Rejected(
+                    EMPTY_PROMISE,
+                    note("câu trả lời vừa rồi hứa sẽ tìm rồi bảo khách đợi, nhưng không gọi tool nào — khách sẽ đợi "
+                            + "mãi. Gọi tool cần thiết NGAY bây giờ (vd. findEvents với tên khách nói) rồi trả lời."));
+        }
+        if (folded.contains("uuid")) {
+            return new Rejected(
+                    ASKS_INTERNAL_ID,
+                    note("đừng hỏi khách mã UUID — khách không biết mã nội bộ. Hỏi về đơn hàng thì gọi "
+                            + "getCustomerProfileAndHistory để tự xem các đơn gần nhất của khách rồi trả lời."));
+        }
+        if (DENIAL.matcher(folded).find()) {
+            boolean lookedUp = outcomes.stream().anyMatch(o -> isEventLookup(names.get(o.callId())));
+            boolean found = outcomes.stream()
+                    .anyMatch(o -> SupportAgentTools.FIND_EVENTS.equals(names.get(o.callId()))
+                            && !o.failed()
+                            && o.payload() != null
+                            && o.payload().contains("\"found\":true"));
+            if (!lookedUp) {
+                return new Rejected(
+                        DENIED_WITHOUT_LOOKUP,
+                        note(
+                                "câu trả lời vừa rồi nói không có sự kiện nhưng lượt này CHƯA tra danh mục. Gọi findEvents "
+                                        + "(theo tên, hoặc theo city/category khách nói) trước khi kết luận."));
+            }
+            if (found) {
+                return new Rejected(
+                        DENIED_WITHOUT_LOOKUP,
+                        note("câu trả lời vừa rồi nói không có sự kiện, nhưng kết quả tra cứu CÓ sự kiện (found=true). "
+                                + "Trả lời dựa trên các sự kiện đó, dùng đúng tên, ngày và giá trong kết quả."));
+            }
+        }
+        if (sources.knowledgeRetrieved() && NO_INFO.matcher(folded).find() && !anyData(outcomes)) {
+            return new Rejected(
+                    IGNORED_KNOWLEDGE,
+                    note("câu trả lời vừa rồi nói chưa có thông tin, nhưng thẻ <tai_lieu> trong tin nhắn của khách có "
+                            + "đoạn liên quan. Đọc lại các đoạn đó và trả lời theo đúng nội dung của chúng."));
+        }
+        String price = firstUnsourcedAmount(
+                answer,
+                payloads + "\n" + sources.knowledgeText() + "\n" + priorAssistantText(priorTurns) + "\n" + query);
+        if (price != null) {
+            return new Rejected(
+                    UNSOURCED_PRICE,
+                    note("câu trả lời vừa rồi có số tiền \"" + price + "\" không có trong kết quả tra cứu nào. Gọi "
+                            + "getEventDetails để lấy giá thật của từng hạng vé; chỉ dùng đúng con số tool trả về."));
+        }
+        return new Pass();
+    }
+
+    /** Null-an-toàn: kết quả tra trước không có lời gọi tương ứng trong transcript. */
+    private static boolean isEventLookup(String toolName) {
+        return toolName != null && EVENT_LOOKUP_TOOLS.contains(toolName);
+    }
+
+    private static boolean anyData(List<ToolOutcome> outcomes) {
+        return outcomes.stream()
+                .anyMatch(
+                        o -> !o.failed() && o.payload() != null && !o.payload().contains("\"found\":false"));
+    }
+
+    /**
+     * Số tiền đầu tiên trong câu trả lời mà không nguồn nào có — kể cả khi nhân lên theo số vé (1–6).
+     * Số nhỏ hơn 1.000 không tính: đó là số lượng, giờ, không phải tiền.
+     */
+    static String firstUnsourcedAmount(String answer, String sourceText) {
+        java.util.Set<Long> known = new java.util.HashSet<>();
+        Matcher n = NUMBER.matcher(sourceText == null ? "" : sourceText);
+        while (n.find()) {
+            Long v = parseLong(n.group().replaceAll("[.,]", ""));
+            if (v != null && v >= 1000) {
+                known.add(v);
+            }
+        }
+        // Số tiền viết tắt trong nguồn — nhất là ngân sách khách gõ ("dưới 500k", "300 nghìn"): mô hình
+        // viết lại thành "500.000đ" là đúng ý khách, không phải giá bịa.
+        for (Map.Entry<String, Long> amount : amounts(sourceText == null ? "" : sourceText)) {
+            known.add(amount.getValue());
+        }
+        for (Map.Entry<String, Long> amount : amounts(answer)) {
+            long v = amount.getValue();
+            if (v < 1000) {
+                continue;
+            }
+            boolean sourced = false;
+            for (int q = 1; q <= 6 && !sourced; q++) {
+                sourced = v % q == 0 && known.contains(v / q);
+            }
+            if (!sourced) {
+                return amount.getKey();
+            }
+        }
+        return null;
+    }
+
+    private static List<Map.Entry<String, Long>> amounts(String answer) {
+        List<Map.Entry<String, Long>> out = new ArrayList<>();
+        Matcher full = MONEY_FULL.matcher(answer);
+        while (full.find()) {
+            Long v = parseLong(full.group(1).replaceAll("[.,]", ""));
+            if (v != null) {
+                out.add(Map.entry(full.group(), v));
+            }
+        }
+        Matcher k = MONEY_THOUSANDS.matcher(answer);
+        while (k.find()) {
+            Double d = parseDecimal(k.group(1));
+            if (d != null) {
+                out.add(Map.entry(k.group(), Math.round(d * 1_000)));
+            }
+        }
+        Matcher m = MONEY_MILLIONS.matcher(answer);
+        while (m.find()) {
+            Double d = parseDecimal(m.group(1));
+            if (d != null) {
+                out.add(Map.entry(m.group(), Math.round(d * 1_000_000)));
+            }
+        }
+        return out;
+    }
+
+    private static Long parseLong(String digits) {
+        try {
+            return digits.isEmpty() || digits.length() > 15 ? null : Long.parseLong(digits);
+        } catch (NumberFormatException e) {
+            return null;
+        }
+    }
+
+    /** "1,2" và "1.2" đều là một phẩy hai; "450.000" thì không đi vào đây (đã là MONEY_FULL). */
+    private static Double parseDecimal(String raw) {
+        try {
+            return Double.parseDouble(raw.replace(',', '.'));
+        } catch (NumberFormatException e) {
+            return null;
+        }
     }
 
     static boolean claimsProposal(String answer) {
@@ -159,11 +388,20 @@ public final class AnswerShapeGuard {
         return "[Ghi chú hệ thống — khách không thấy dòng này] Không gửi được: " + body;
     }
 
-    private static String firstPlaceholder(String answer, String query) {
+    /**
+     * Ngoặc vuông có chữ là ô trống của mẫu — TRỪ KHI chính dữ liệu đã tra có nó. Tên sự kiện thật
+     * hay mang ngoặc vuông ("[BẾN THÀNH] Đêm nhạc Quốc Thiên", "[LEMLAB] Workshop…"); chặn chúng
+     * thì câu trả lời đúng bị vứt, mô hình viết lại mất thêm nửa phút, rồi khách vẫn nhận câu dự
+     * phòng. So sau khi bỏ dấu và chữ hoa: mô hình hay đổi "[ĐAN]" thành "[Đan]".
+     */
+    private static String firstPlaceholder(String answer, String query, String sources) {
+        String foldedSources = TextFolding.fold(sources == null ? "" : sources);
         Matcher m = BRACKET_SLOT.matcher(answer);
         while (m.find()) {
             String inside = m.group(1).trim();
-            if (LETTER.matcher(inside).find() && !query.contains(m.group())) {
+            if (LETTER.matcher(inside).find()
+                    && !query.contains(m.group())
+                    && !foldedSources.contains(TextFolding.fold(m.group()))) {
                 return m.group();
             }
         }
@@ -268,13 +506,13 @@ public final class AnswerShapeGuard {
 
     private static boolean lookedUpEvents(List<ToolOutcome> outcomes, List<Exchange> thisTurn) {
         Map<String, String> names = toolNamesByCallId(thisTurn);
-        return outcomes.stream().anyMatch(o -> EVENT_LOOKUP_TOOLS.contains(names.get(o.callId())));
+        return outcomes.stream().anyMatch(o -> isEventLookup(names.get(o.callId())));
     }
 
     private static boolean anyEventFound(List<ToolOutcome> outcomes, List<Exchange> thisTurn) {
         Map<String, String> names = toolNamesByCallId(thisTurn);
         return outcomes.stream()
-                .anyMatch(o -> EVENT_LOOKUP_TOOLS.contains(names.get(o.callId()))
+                .anyMatch(o -> isEventLookup(names.get(o.callId()))
                         && !o.failed()
                         && o.payload() != null
                         && o.payload().contains("\"found\":true"));
