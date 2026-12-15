@@ -10,6 +10,7 @@ import com.nexaticket.platform.web.error.ApiException;
 import java.util.List;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
@@ -43,35 +44,74 @@ public class SeatQueries {
         long version = sessions.currentAvailabilityVersion(eventSessionId);
 
         var seatRows = seats.seatedRows(eventSessionId).stream()
-                .map(r -> new SeatMapView.Seat(
-                        r.id(),
-                        r.seatCode(),
-                        r.zoneCode(),
-                        r.sectionLabel(),
-                        r.rowLabel(),
-                        r.seatLabel(),
-                        r.posX(),
-                        r.posY(),
-                        r.ticketTypeId(),
-                        r.ticketTypeName(),
-                        r.priceVnd(),
-                        r.status()))
+                .map(SeatQueries::toSeat)
                 .toList();
 
-        var zones = seats.standingZones(eventSessionId).stream()
+        return new SeatMapView(
+                eventSessionId,
+                version,
+                seatRows,
+                standingZones(eventSessionId),
+                allowanceOf(inventory, eventSessionId, viewerId));
+    }
+
+    /**
+     * Phần thay đổi kể từ {@code sinceVersion}: chỉ những chỗ đã đổi, đọc thẳng từ PostgreSQL theo index — không
+     * đọc lại cả suất, không cache. Xem V0105 về vì sao "status_version > since" không bỏ sót thay đổi nào.
+     *
+     * <p>REPEATABLE READ: version và các chỗ phải đến từ CÙNG một snapshot. Đọc ở hai snapshot (READ COMMITTED) thì
+     * một giao dịch commit chen giữa hai câu làm client nhận version mới mà thiếu chỗ của giao dịch đó — lần sau
+     * nó hỏi từ version mới và mất hẳn thay đổi ấy.
+     */
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public SeatMapChangesView seatMapChanges(UUID eventSessionId, long sinceVersion, UUID viewerId) {
+        SessionInventory inventory = sessions.findBySessionId(eventSessionId)
+                .orElseThrow(() -> new ApiException(InventoryErrorCode.SESSION_NOT_FOUND, "Event session not found"));
+        long version = sessions.currentAvailabilityVersion(eventSessionId);
+
+        if (sinceVersion > version) {
+            return new SeatMapChangesView(eventSessionId, version, true, List.of(), null, null);
+        }
+
+        var changed = seats.seatedRowsChangedSince(eventSessionId, sinceVersion).stream()
+                .map(SeatQueries::toSeat)
+                .toList();
+        var zones = seats.standingChangedSince(eventSessionId, sinceVersion) ? standingZones(eventSessionId) : null;
+
+        return new SeatMapChangesView(
+                eventSessionId, version, false, changed, zones, allowanceOf(inventory, eventSessionId, viewerId));
+    }
+
+    private List<SeatMapView.StandingZone> standingZones(UUID eventSessionId) {
+        return seats.standingZones(eventSessionId).stream()
                 .map(z -> new SeatMapView.StandingZone(
                         z.zoneCode(), z.ticketTypeId(), z.ticketTypeName(), z.priceVnd(), z.available(), z.capacity()))
                 .toList();
+    }
 
-        SeatMapView.PurchaseAllowance allowance = null;
-        if (viewerId != null) {
-            PurchaseLimits limits = inventory.limits();
-            int used = seats.countUnitsHeldBy(eventSessionId, viewerId);
-            allowance =
-                    new SeatMapView.PurchaseAllowance(limits.maxTicketsPerCustomer(), used, limits.remainingFor(used));
+    private SeatMapView.PurchaseAllowance allowanceOf(SessionInventory inventory, UUID eventSessionId, UUID viewerId) {
+        if (viewerId == null) {
+            return null;
         }
+        PurchaseLimits limits = inventory.limits();
+        int used = seats.countUnitsHeldBy(eventSessionId, viewerId);
+        return new SeatMapView.PurchaseAllowance(limits.maxTicketsPerCustomer(), used, limits.remainingFor(used));
+    }
 
-        return new SeatMapView(eventSessionId, version, seatRows, zones, allowance);
+    private static SeatMapView.Seat toSeat(SeatRepository.SeatRow r) {
+        return new SeatMapView.Seat(
+                r.id(),
+                r.seatCode(),
+                r.zoneCode(),
+                r.sectionLabel(),
+                r.rowLabel(),
+                r.seatLabel(),
+                r.posX(),
+                r.posY(),
+                r.ticketTypeId(),
+                r.ticketTypeName(),
+                r.priceVnd(),
+                r.status());
     }
 
     /**

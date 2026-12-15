@@ -102,6 +102,15 @@ public interface SeatRepository {
     List<StandingZoneRow> standingZones(UUID eventSessionId);
 
     /**
+     * Chỗ ngồi đã đổi (trạng thái, giá, toạ độ) sau {@code sinceVersion}, kể cả chỗ đã đổi mà chưa được gán version.
+     * Đọc đúng số chỗ đã đổi — không đọc lại cả suất như {@link #seatedRows}.
+     */
+    List<SeatRow> seatedRowsChangedSince(UUID eventSessionId, long sinceVersion);
+
+    /** Có đơn vị vé đứng nào đổi sau {@code sinceVersion} không — để biết có cần tính lại {@link #standingZones}. */
+    boolean standingChangedSince(UUID eventSessionId, long sinceVersion);
+
+    /**
      * Đếm đơn vị theo trạng thái, gộp theo zone — cho màn hình quản trị của ban tổ chức.
      *
      * <p>Khác {@link #seatedRows} ở chỗ nó <b>đếm</b> chứ không liệt kê, và gồm cả vé đứng. Sơ đồ

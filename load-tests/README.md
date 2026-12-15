@@ -11,7 +11,7 @@ Chúng tạo hold và đơn **thật** trên hệ thống đích, nên chỉ ch�
 | --- | --- | --- |
 | `k6/discovery.js` | Danh sách + tìm kiếm sự kiện, chi tiết, sơ đồ ghế. Ngưỡng p95: 300 ms (catalog), 500 ms (sơ đồ ghế). Bất biến: số chỗ đứng còn lại ∈ [0, sức chứa]. | Không |
 | `k6/hold-contention.js` | N người cùng giữ đúng một nhóm ghế trong một khoảnh khắc. Ngưỡng `holds_won == 1`: không bán trùng ở tầng HTTP. Teardown: ghế về `AVAILABLE` sau khi nhả. | Có — ≥ 2 token, mỗi người một token |
-| `k6/surge-30k.js` | Đợt mở bán đông người: tải tăng theo bậc tốc độ đến (mặc định 50 → 3.000 request/giây ≈ 30.000 người dùng, mỗi người 10 s một thao tác), trộn sơ đồ ghế / danh sách / chi tiết / giữ rồi nhả ghế, mỗi người một `X-Forwarded-For`. Số đo riêng từng bậc. Kết quả: [load-test-30k-report.md](../docs/03-seat-checkout/load-test-30k-report.md). | Có — nên ≥ 100 token |
+| `k6/surge-30k.js` | Đợt mở bán đông người: tải tăng theo bậc tốc độ đến (mặc định 50 → 3.000 request/giây ≈ 30.000 người dùng, mỗi người 10 s một thao tác), trộn sơ đồ ghế / danh sách / chi tiết / giữ rồi nhả ghế, mỗi người một `X-Forwarded-For`. Số đo riêng từng bậc. `SEAT_SYNC=delta` đo client mới (chỉ hỏi phần thay đổi của sơ đồ ghế). Kết quả: [load-test-30k-report.md](../docs/03-seat-checkout/load-test-30k-report.md). | Có — nên ≥ 100 token |
 | `k6/checkout.js` | Giữ chỗ → đặt đơn → gửi lại cùng `Idempotency-Key` (phải trả đúng đơn cũ) → tuỳ chọn giả lập chuyển khoản → đơn `PAID`. | Có |
 
 ## Chuẩn bị
