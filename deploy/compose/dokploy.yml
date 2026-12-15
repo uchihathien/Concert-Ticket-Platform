@@ -176,28 +176,34 @@ services:
   ai-chatbox-service:
     <<: *service-base
     build: {context: ../.., dockerfile: backend/Dockerfile, args: {SERVICE: ai-chatbox-service}}
+    depends_on:
+      postgres: {condition: service_healthy}
+      rabbitmq-topology: {condition: service_completed_successfully}
+      ollama-model: {condition: service_completed_successfully}
     environment:
       <<: *service-env
       DB_URL: jdbc:postgresql://postgres:5432/ai_chatbox_db
       DB_USER: ai_chatbox
       DB_PASSWORD: ${DB_PASSWORD_AI_CHATBOX:?can DB_PASSWORD_AI_CHATBOX}
       ORDERING_URL: http://ordering-service:8080
-      AI_PROVIDER: ${AI_PROVIDER:-local}
-      EMBEDDING_PROVIDER: ${EMBEDDING_PROVIDER:-${AI_PROVIDER:-local}}
-      OLLAMA_URL: ${OLLAMA_URL:-http://ollama:11434}
-      OLLAMA_CHAT_MODEL: ${OLLAMA_CHAT_MODEL:-qwen2.5:7b-instruct}
+      AI_PROVIDER: anthropic
+      EMBEDDING_PROVIDER: local
+      OLLAMA_URL: http://ollama:11434
       OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-bge-m3}
-      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
-      VOYAGE_API_KEY: ${VOYAGE_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?can ANTHROPIC_API_KEY}
+      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:?can ANTHROPIC_BASE_URL}
+      AGENT_MODEL: ${AGENT_MODEL:?can AGENT_MODEL}
       AGENT_MAX_CONCURRENT_TURNS: ${AGENT_MAX_CONCURRENT_TURNS:-16}
       AGENT_MAX_QUEUED_TURNS: ${AGENT_MAX_QUEUED_TURNS:-32}
       AGENT_MAX_TURNS_PER_USER: ${AGENT_MAX_TURNS_PER_USER:-2}
     mem_limit: ${AICHATBOX_MEMORY:-1g}
 
-  # Mô hình local — chỉ cần nếu AI_PROVIDER=local (mặc định). Không publish domain: không có xác
-  # thực, chỉ ai-chatbox-service gọi tới qua mạng nội bộ.
+  # Mô hình local — ở đây dùng CHỈ để nhúng (bge-m3), không tải model chat 7B vì AI_PROVIDER=anthropic
+  # trỏ qua proxy ngoài. KHÔNG khai `profiles: ["ai-local"]` như prod.yml gốc: Dokploy build command
+  # chạy `docker compose up -d --build` trần, không truyền `--profile` hay COMPOSE_PROFILES — một
+  # service đứng sau profile sẽ KHÔNG BAO GIỜ được tạo, bất kể biến môi trường nào được set. Không
+  # publish domain: không có xác thực, chỉ ai-chatbox-service gọi tới qua mạng nội bộ.
   ollama:
-    profiles: ["ai-local"]
     image: ollama/ollama:latest
     restart: unless-stopped
     networks: [default]
@@ -208,6 +214,19 @@ services:
       interval: 15s
       timeout: 5s
       retries: 10
+
+  # Pull model nhúng rồi TỰ THOÁT (mã 0). Ảnh Ollama không mang theo model nào (prod.yml đã ghi rõ
+  # chú thích này); ở AWS bước pull chạy TAY sau deploy, nhưng Dokploy không có khái niệm "chạy lệnh
+  # thủ công sau up" — nên ở đây là một service init, giống rabbitmq-topology.
+  ollama-model:
+    image: ollama/ollama:latest
+    restart: "no"
+    networks: [default]
+    entrypoint: ["ollama", "pull", "${OLLAMA_EMBEDDING_MODEL:-bge-m3}"]
+    environment:
+      OLLAMA_HOST: ollama:11434
+    depends_on:
+      ollama: {condition: service_healthy}
 
   # WebSocket công khai qua nexa-ws.dainn.online. KHÔNG có trong prod.yml gốc (bug đã biết — xem
   # docs/testing/core-features/09_FINAL_CONCLUSION.md BUG-02); ở đây sửa luôn bằng domain Traefik.
