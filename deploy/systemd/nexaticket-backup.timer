@@ -1,0 +1,15 @@
+# Sao lưu mỗi đêm lúc 03:17 giờ Việt Nam.
+#
+# Ghi rõ múi giờ trong OnCalendar: máy chủ chạy UTC, và "03:17" không kèm múi giờ sẽ là 10:17 sáng
+# ở Việt Nam — đúng giờ có người mua vé.
+[Unit]
+Description=NexaTicket — sao lưu database mỗi đêm
+
+[Timer]
+OnCalendar=*-*-* 03:17:00 Asia/Ho_Chi_Minh
+# Máy tắt đúng giờ hẹn thì chạy bù ngay khi bật lại, không chờ tới đêm hôm sau.
+Persistent=true
+Unit=nexaticket-backup.service
+
+[Install]
+WantedBy=timers.target
