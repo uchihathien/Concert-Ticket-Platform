@@ -131,16 +131,16 @@ class GatewayRoutingIT {
     void thong_ke_cua_ban_to_chuc() {
         assertThat(match(HttpMethod.GET, "/v1/organizations/0f8c/stats/orders/summary")
                         .getId())
-                .isEqualTo("stats-orders");
+                .isEqualTo("ordering");
         assertThat(match(HttpMethod.GET, "/v1/organizations/0f8c/stats/checkins/presence")
                         .getId())
-                .isEqualTo("stats-checkins");
+                .isEqualTo("ticketing");
         assertThat(match(HttpMethod.GET, "/v1/organizations/0f8c/stats/inventory/stock")
                         .getId())
-                .isEqualTo("stats-inventory");
+                .isEqualTo("inventory");
         assertThat(match(HttpMethod.GET, "/v1/organizations/0f8c/stats/catalog/sessions")
                         .getId())
-                .isEqualTo("stats-catalog");
+                .isEqualTo("catalog");
         // Phần còn lại của `/v1/organizations/**` không bị các route mới nuốt mất.
         assertThat(match(HttpMethod.GET, "/v1/organizations/0f8c/staff").getId())
                 .isEqualTo("identity");

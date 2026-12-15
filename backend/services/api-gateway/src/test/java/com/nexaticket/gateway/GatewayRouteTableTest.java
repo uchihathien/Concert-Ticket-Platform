@@ -42,8 +42,8 @@ import org.yaml.snakeyaml.Yaml;
  * mới ở service nào thì thêm một dòng ở đây; thiếu route là 404 của chính gateway, và người ta sẽ đi
  * soi một service đang chạy hoàn toàn tốt.
  *
- * <p>Route thống kê của ban tổ chức khai bằng code ({@code OrganizationStatsRoutes}, chỉ ngoài
- * prod) nên không nằm trong bảng YAML và không được kiểm ở đây.
+ * <p>Route thống kê của ban tổ chức (đường dẫn {@code .../stats/<nguồn>/...}) nằm trong chính bảng
+ * YAML này — trước đây chúng khai bằng code với {@code @Profile("!prod")} và prod không có.
  */
 class GatewayRouteTableTest {
 
@@ -140,6 +140,14 @@ class GatewayRouteTableTest {
         "GET,    /v1/organizations/0f8c/tickets,                                     ticketing, 8097",
         // Phân công soát vé của chính người gọi nằm ở ticketing, không rơi vào identity.
         "GET,    /v1/organizations/0f8c/checkin-assignments/me,                      ticketing, 8097",
+        // Thống kê của ban tổ chức: theo service giữ dữ liệu gốc, KHÔNG rơi vào identity.
+        "GET,    /v1/organizations/0f8c/stats/orders/summary,                        ordering, 8093",
+        "GET,    /v1/organizations/0f8c/stats/orders/customers,                      ordering, 8093",
+        "GET,    /v1/organizations/0f8c/stats/checkins/presence,                     ticketing, 8097",
+        "GET,    /v1/organizations/0f8c/stats/checkins/no-shows,                     ticketing, 8097",
+        "POST,   /v1/organizations/0f8c/stats/checkins/buyers/export,                ticketing, 8097",
+        "GET,    /v1/organizations/0f8c/stats/inventory/stock,                       inventory, 8092",
+        "GET,    /v1/organizations/0f8c/stats/catalog/sessions,                      catalog, 8091",
         // Thêm thành viên và tìm theo email/SĐT vẫn là identity.
         "GET,    /v1/organizations/0f8c/members/lookup,                              identity, 8090",
         "POST,   /v1/organizations/0f8c/members,                                     identity, 8090",
