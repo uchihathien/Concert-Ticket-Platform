@@ -1,0 +1,32 @@
+{
+ "375": {
+  "svgWidth": 309,
+  "svgHeight": 390,
+  "labels": [
+   "SÂN KHẤU",
+   "Khu A (gần sân khấu)350.000 ₫",
+   "Khu B300.000 ₫"
+  ],
+  "overflowX": false
+ },
+ "768": {
+  "svgWidth": 670,
+  "svgHeight": 420,
+  "labels": [
+   "SÂN KHẤU",
+   "Khu A (gần sân khấu)350.000 ₫",
+   "Khu B300.000 ₫"
+  ],
+  "overflowX": false
+ },
+ "1440": {
+  "svgWidth": 898,
+  "svgHeight": 420,
+  "labels": [
+   "SÂN KHẤU",
+   "Khu A (gần sân khấu)350.000 ₫",
+   "Khu B300.000 ₫"
+  ],
+  "overflowX": false
+ }
+}

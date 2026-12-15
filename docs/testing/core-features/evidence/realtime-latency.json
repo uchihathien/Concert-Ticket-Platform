@@ -1,0 +1,32 @@
+{
+  "rounds": 30,
+  "eventsExpected": 60,
+  "eventsMatched": 60,
+  "latencyFromRequestSentMs": {
+    "avg": 141.4,
+    "p50": 139.9,
+    "p95": 147.3,
+    "max": 264.1
+  },
+  "latencyFromResponseMs": {
+    "avg": 123.3,
+    "p95": 131.4,
+    "min": 75.7,
+    "max": 196.7
+  },
+  "uiReadyFromRequestSentMs": {
+    "avg": 160.2,
+    "p95": 206
+  },
+  "crossSessionEventsOnS2Client": 0,
+  "burst": {
+    "holds": 20,
+    "eventsReceived": 1,
+    "versions": [
+      1053
+    ],
+    "monotonic": true,
+    "lastEventVersion": 1053,
+    "maxResponseVersion": 1053
+  }
+}

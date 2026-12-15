@@ -1,0 +1,128 @@
+{
+  "steps": [
+    {
+      "name": "create venue",
+      "status": 201,
+      "id": "04bb26aa-8427-4893-8dbc-7ddac2b99a43"
+    },
+    {
+      "name": "configure zones (GRID, ARC, GRID rotated 90, TABLE, STANDING)",
+      "status": 200,
+      "inserted": 5
+    },
+    {
+      "name": "admin floor plan",
+      "status": 200,
+      "stageEcho": {
+        "shape": "THRUST",
+        "x": 50,
+        "y": 10,
+        "width": 30,
+        "height": 8
+      },
+      "zoneCount": 5,
+      "seatsPerZone": {
+        "VIP": 24,
+        "ARC": 48,
+        "WING": 30,
+        "TBL": 24,
+        "GA": 0
+      },
+      "expected": {
+        "VIP": 24,
+        "ARC": 48,
+        "WING": 30,
+        "TBL": 24,
+        "GA": 0
+      },
+      "distinctPositionsPerZone": {
+        "VIP": 24,
+        "ARC": 48,
+        "WING": 30,
+        "TBL": 24,
+        "GA": 0
+      }
+    },
+    {
+      "name": "create event",
+      "status": 201,
+      "id": "2b9bbf0d-cc97-4f2c-84a3-2c530b2b1e43",
+      "slug": "qa-audit-seat-map-mxof2wpf"
+    },
+    {
+      "name": "create session +20d",
+      "status": 201
+    },
+    {
+      "name": "create session +21d",
+      "status": 201
+    },
+    {
+      "name": "publish",
+      "status": 200
+    },
+    {
+      "name": "inventory vs catalog",
+      "sessions": 2,
+      "seatedInInventory": 126,
+      "seatedInPlan": 126,
+      "coordinateMismatches": 0,
+      "standing": [
+        {
+          "zone": "GA",
+          "capacity": 25
+        }
+      ],
+      "perZone": {
+        "ARC": 48,
+        "TBL": 24,
+        "VIP": 24,
+        "WING": 30
+      },
+      "pricesPerZoneSession1": {
+        "ARC": 120000,
+        "TBL": 140000,
+        "VIP": 110000,
+        "WING": 130000
+      }
+    },
+    {
+      "name": "public floor plan = admin floor plan",
+      "status": 200,
+      "sameZones": false
+    },
+    {
+      "name": "independent session state",
+      "seatCode": "ARC-1-1",
+      "hold": 201,
+      "session1": "HELD",
+      "session2": "AVAILABLE"
+    },
+    {
+      "name": "edit layout after publish (VIP 3 rows -> 1)",
+      "status": 409,
+      "code": "VENUE_IN_USE",
+      "detail": "Địa điểm đã có sự kiện từng lên bán; rút sự kiện xuống trước"
+    },
+    {
+      "name": "VIP seats still in inventory",
+      "count": 24
+    },
+    {
+      "name": "cleanup",
+      "unpublish": 200,
+      "delete": 409,
+      "deleteErr": "INVALID_EVENT_STATE",
+      "cancel": 200
+    }
+  ],
+  "ids": {
+    "venue": "04bb26aa-8427-4893-8dbc-7ddac2b99a43",
+    "event": "2b9bbf0d-cc97-4f2c-84a3-2c530b2b1e43",
+    "slug": "qa-audit-seat-map-mxof2wpf",
+    "sessions": [
+      "4ac3a32e-3626-40d0-9e9e-979edca8cf30",
+      "9a067158-58b3-4eb1-9a21-55790efd4c6f"
+    ]
+  }
+}
