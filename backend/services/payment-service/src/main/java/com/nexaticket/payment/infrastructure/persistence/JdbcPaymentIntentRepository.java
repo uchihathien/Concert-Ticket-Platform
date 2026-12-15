@@ -154,6 +154,50 @@ public class JdbcPaymentIntentRepository implements PaymentIntentRepository {
         return updated == 1;
     }
 
+    /**
+     * Điều kiện loại trừ nằm hết trong SQL để tập ứng viên nhỏ và bị chặn ở {@code LIMIT}:
+     *
+     * <ul>
+     *   <li>PENDING: đã mở đủ {@code pendingGrace}.
+     *   <li>CANCELLED/EXPIRED: trong {@code lookback}, và chưa có lần hỏi nào <i>sau</i> {@code
+     *       expires_at + closedGrace}. Hỏi được một lần sau hạn link là xong — payOS không còn nhận
+     *       tiền vào link đó nữa — nên nó tự rời danh sách thay vì bị hỏi lại suốt nhiều ngày.
+     * </ul>
+     */
+    @Override
+    public List<PaymentIntent> findReconcileCandidates(ReconcileWindow w, int batchSize) {
+        return jdbc.query(
+                """
+                SELECT order_id, organization_id, reference, amount_vnd, status, vietqr_payload,
+                       bank_bin, bank_account_number, bank_account_name, payos_order_code,
+                       payos_payment_link_id, checkout_url, expires_at, provider, provider_txn_id,
+                       paid_amount_vnd, confirmed_at, cancelled_at
+                  FROM payment_intents
+                 WHERE payos_order_code IS NOT NULL
+                   AND (last_reconciled_at IS NULL OR last_reconciled_at <= ?)
+                   AND (
+                        (status = 'PENDING' AND created_at <= ?)
+                     OR (status IN ('CANCELLED', 'EXPIRED')
+                         AND expires_at >= ?
+                         AND (last_reconciled_at IS NULL
+                              OR last_reconciled_at < expires_at + make_interval(secs => ?))))
+                 ORDER BY COALESCE(last_reconciled_at, created_at)
+                 LIMIT ?
+                """,
+                JdbcPaymentIntentRepository::hydrate,
+                Timestamp.from(w.now().minus(w.recheckInterval())),
+                Timestamp.from(w.now().minus(w.pendingGrace())),
+                Timestamp.from(w.now().minus(w.lookback())),
+                (double) w.closedGrace().toSeconds(),
+                batchSize);
+    }
+
+    @Override
+    public void markReconciled(UUID orderId, Instant at) {
+        jdbc.update(
+                "UPDATE payment_intents SET last_reconciled_at = ? WHERE order_id = ?", Timestamp.from(at), orderId);
+    }
+
     private static String selectBy(String column) {
         return """
                SELECT order_id, organization_id, reference, amount_vnd, status, vietqr_payload,

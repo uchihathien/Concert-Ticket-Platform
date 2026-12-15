@@ -35,7 +35,29 @@ public enum PaymentErrorCode implements ErrorCode {
      *
      * <p>502 chứ không 503: thử lại sẽ nhận đúng câu trả lời đó. Cần một con người đọc log.
      */
-    PAYOS_REJECTED(502);
+    PAYOS_REJECTED(502),
+
+    UNMATCHED_NOT_FOUND(404),
+
+    /** Khoản tiền treo đã được giải quyết bằng một quyết định khác. */
+    UNMATCHED_ALREADY_RESOLVED(409),
+
+    /** Một quyết định khác đang giữ chốt trên khoản này (đang xử lý dở). */
+    UNMATCHED_DECISION_CONFLICT(409),
+
+    /** Khoản này không thể xác nhận là tiền của đơn: không có đơn, hoặc không phải khoản của đơn. */
+    UNMATCHED_CANNOT_CONFIRM(409),
+
+    /** Ordering từ chối dứt khoát: tiền không khớp, ghế đã bán, đơn không còn ở trạng thái cho phép. */
+    ORDERING_REJECTED(409),
+
+    /** Thiếu ghi chú ở nơi bắt buộc (từ chối/đóng khoản treo). */
+    NOTE_REQUIRED(400),
+
+    REFUND_TRANSFER_NOT_FOUND(404),
+
+    /** Lệnh chuyển khoản hoàn đã được xác nhận trước đó. */
+    REFUND_TRANSFER_ALREADY_DONE(409);
 
     private final int status;
 

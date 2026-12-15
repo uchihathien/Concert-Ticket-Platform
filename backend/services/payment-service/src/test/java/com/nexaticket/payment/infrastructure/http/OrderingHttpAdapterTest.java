@@ -88,6 +88,71 @@ class OrderingHttpAdapterTest {
     }
 
     @Nested
+    @DisplayName("Đưa đơn vào đối soát tay (flag-review)")
+    class FlagReview {
+
+        private static final String FLAG_URL = BASE + "/internal/orders/" + ORDER + "/flag-review";
+
+        @ParameterizedTest(name = "{0} -> {1}")
+        @CsvSource({"FLAGGED,FLAGGED", "ALREADY_FLAGGED,ALREADY_FLAGGED", "NOT_APPLICABLE,NOT_APPLICABLE"})
+        @DisplayName("Ba câu trả lời đã biết được dịch đúng, gọi đúng URL bằng POST")
+        void ba_cau_tra_loi(String outcome, OrderingPort.ReviewFlag expected) {
+            server.expect(requestTo(FLAG_URL))
+                    .andExpect(method(HttpMethod.POST))
+                    .andRespond(withSuccess("{\"outcome\":\"" + outcome + "\"}", MediaType.APPLICATION_JSON));
+
+            assertThat(adapter.flagForReview(ORDER, "tiền vào muộn")).isEqualTo(expected);
+            server.verify();
+        }
+
+        @Test
+        @DisplayName("Lý do được gửi trong body JSON {reason}")
+        void gui_ly_do() {
+            server.expect(requestTo(FLAG_URL))
+                    .andExpect(org.springframework.test.web.client.match.MockRestRequestMatchers.jsonPath("$.reason")
+                            .value("tiền vào muộn"))
+                    .andRespond(withSuccess("{\"outcome\":\"FLAGGED\"}", MediaType.APPLICATION_JSON));
+
+            adapter.flagForReview(ORDER, "tiền vào muộn");
+
+            server.verify();
+        }
+
+        @Test
+        @DisplayName(
+                "HTTP 404 (đơn không có, hoặc Ordering bản cũ chưa có endpoint): 'chưa biết', không phải 'không có đơn'")
+        void loi_404() {
+            server.expect(requestTo(FLAG_URL)).andRespond(withStatus(HttpStatus.NOT_FOUND));
+
+            assertThatThrownBy(() -> adapter.flagForReview(ORDER, "x"))
+                    .isInstanceOf(OrderingPort.OrderingUnavailableException.class);
+        }
+
+        @Test
+        @DisplayName("HTTP 500: OrderingUnavailableException — job đối soát sẽ thử lại")
+        void loi_500() {
+            server.expect(requestTo(FLAG_URL)).andRespond(withServerError());
+
+            assertThatThrownBy(() -> adapter.flagForReview(ORDER, "x"))
+                    .isInstanceOf(OrderingPort.OrderingUnavailableException.class)
+                    .hasMessageContaining(ORDER.toString());
+        }
+
+        @Test
+        @DisplayName("Body 200 lạ hoặc không có outcome: OrderingUnavailableException, không đoán là đã đánh dấu")
+        void body_la() {
+            server.expect(requestTo(FLAG_URL))
+                    .andRespond(withSuccess("{\"outcome\":\"SOMETHING_NEW\"}", MediaType.APPLICATION_JSON));
+            server.expect(requestTo(FLAG_URL)).andRespond(withSuccess("{}", MediaType.APPLICATION_JSON));
+
+            assertThatThrownBy(() -> adapter.flagForReview(ORDER, "x"))
+                    .isInstanceOf(OrderingPort.OrderingUnavailableException.class);
+            assertThatThrownBy(() -> adapter.flagForReview(ORDER, "x"))
+                    .isInstanceOf(OrderingPort.OrderingUnavailableException.class);
+        }
+    }
+
+    @Nested
     @DisplayName("Ordering không trả lời được")
     class KhongTraLoi {
 

@@ -178,8 +178,7 @@ class ToolDispatcherTest {
     void quy_dinh_su_kien_noi_chinh_sach_hoan_ve_bang_cau() {
         FakeCommerce.Knowledge knowledge = new FakeCommerce.Knowledge();
         UUID eventId = UUID.randomUUID();
-        knowledge.publishRules(
-                eventId, "Đêm nhạc Trịnh", new com.nexaticket.aichatbox.domain.model.RefundPolicy(true, 48));
+        knowledge.publishRules(eventId, "Đêm nhạc Trịnh", new com.nexaticket.kernel.refund.RefundPolicy(true, 48));
         ToolDispatcher withRules = new ToolDispatcher(
                 ordering,
                 catalog,

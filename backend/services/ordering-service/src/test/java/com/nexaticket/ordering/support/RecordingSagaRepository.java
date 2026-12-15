@@ -26,9 +26,36 @@ public class RecordingSagaRepository implements CheckoutSagaRepository {
     public Instant lastNotUpdatedSince;
     public int lastBatchSize;
 
+    /** Saga STARTED quá hạn mà lần quét kế tiếp sẽ nhận. */
+    public final List<CheckoutSaga> stale = new ArrayList<>();
+
+    public Instant lastStaleBefore;
+    public int lastStaleBatchSize;
+    public String lastStaleReason;
+
+    /** Đặt false để mô phỏng "job quét đã nhận saga này" — {@code updateIfStatus} thua. */
+    public boolean completionWins = true;
+
     @Override
     public void save(CheckoutSaga saga) {
         writes.add(snapshot("save", saga));
+    }
+
+    @Override
+    public List<CheckoutSaga> claimStaleStarted(Instant notUpdatedSince, int batchSize, String reason) {
+        this.lastStaleBefore = notUpdatedSince;
+        this.lastStaleBatchSize = batchSize;
+        this.lastStaleReason = reason;
+        return List.copyOf(stale);
+    }
+
+    @Override
+    public boolean updateIfStatus(CheckoutSaga saga, SagaStatus expected) {
+        if (!completionWins) {
+            return false;
+        }
+        writes.add(snapshot("updateIfStatus", saga));
+        return true;
     }
 
     @Override

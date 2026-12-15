@@ -1,0 +1,26 @@
+# Một lần sao lưu mọi database. Timer cùng tên gọi nó mỗi đêm.
+#
+#   sudo systemctl start nexaticket-backup     # chạy ngay, không chờ timer
+#   journalctl -u nexaticket-backup -e         # kết quả lần gần nhất, kèm lỗi của pg_dump nếu có
+#
+# Cài bằng deploy/scripts/install-backup-timer.sh.
+[Unit]
+Description=NexaTicket — sao lưu mọi database
+Requires=docker.service
+After=docker.service nexaticket.service
+
+[Service]
+Type=oneshot
+# Cùng người dùng với nexaticket-deploy: `ubuntu` sở hữu /srv/nexaticket (kể cả thư mục backups)
+# và thuộc nhóm docker.
+User=ubuntu
+Group=ubuntu
+SupplementaryGroups=docker
+WorkingDirectory=/srv/nexaticket
+ExecStart=/usr/bin/bash /srv/nexaticket/deploy/scripts/backup-databases.sh
+# Mười hai lần pg_dump nối tiếp, cộng thời gian chép lên S3 nếu có đặt BACKUP_S3_URI.
+TimeoutStartSec=3600
+# Sao lưu chạy lúc hệ thống vẫn phục vụ khách: nhường CPU và đĩa cho phần đang bán vé.
+Nice=10
+IOSchedulingClass=best-effort
+IOSchedulingPriority=7

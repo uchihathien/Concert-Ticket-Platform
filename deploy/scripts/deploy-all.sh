@@ -50,6 +50,32 @@ phase() {
   return 0
 }
 
+# Một giá trị payOS có dùng được không. In LÝ DO ra stdout (không bao giờ in giá trị), rỗng nếu ổn.
+#
+# Từng có một dòng gợi ý trong script này bảo người dùng gõ `chua-co` cho khoá payOS khi chưa có.
+# Giá trị đó đi vào Parameter Store, vào .env của máy chủ và thành checksum-key của payment-service:
+# khoá ký webhook trở thành một chuỗi công khai, và ai cũng tự ký được một webhook "đã trả tiền".
+#
+# Danh sách cấm giữ ĐỒNG BỘ với ProductionHardening.java (chốt chặn lúc service khởi động). Hai chỗ
+# cùng chặn là cố ý: script bắt sớm ở máy người triển khai, Java bắt lần cuối nếu ai đó nạp thẳng
+# vào Parameter Store mà không qua script này.
+payos_problem() {
+  local name="$1" val="$2" lower
+  case "$val" in
+    *[[:space:]]*) echo "chứa khoảng trắng hoặc xuống dòng (dán thừa?)"; return 0 ;;
+  esac
+  lower=$(printf '%s' "$val" | tr '[:upper:]' '[:lower:]')
+  case "$lower" in
+    ''|chua-co|chua\ co|chuaco|changeme|change-me|change_me|todo|tbd|none|null|n/a|test|dummy|placeholder|secret|password|xxx*|'<'*'>'|*chua-co*|*changeme*|*placeholder*|*doi-gia-tri*|your-*|your_*|dev-secret*)
+      echo "là giá trị giữ chỗ, không phải khoá thật"; return 0 ;;
+  esac
+  case "$name" in
+    PAYOS_CHECKSUM_KEY)
+      # payOS cấp khoá này dài 64 ký tự; 32 là sàn đủ rộng để không chặn nhầm khoá thật.
+      if [ "${#val}" -lt 32 ]; then echo "quá ngắn (${#val} ký tự, khoá thật dài 64)"; fi ;;
+  esac
+}
+
 command -v aws >/dev/null || die "Không có AWS CLI. Script này chạy trong AWS CloudShell."
 ACCOUNT=$(aws sts get-caller-identity --query Account --output text) \
   || die "Chưa đăng nhập AWS."
@@ -135,6 +161,13 @@ if phase 2 "Bí mật"; then
             *@*.*) ;;
             *) echo "    [sai] '$val' khong giong dia chi email." >&2; continue ;;
           esac ;;
+        payos)
+          # KHÔNG in lại giá trị: đây là khoá bí mật. Chỉ nói tên biến và lý do.
+          why=$(payos_problem "$1" "$val")
+          if [ -n "$why" ]; then
+            echo "    [sai] $1 $why. Nhap khoa that tu trang quan tri payOS, hoac Enter de bo trong." >&2
+            continue
+          fi ;;
       esac
       break
     done
@@ -158,7 +191,9 @@ if phase 2 "Bí mật"; then
     Tám giá trị cuối. Chuẩn bị sẵn:
       · Gmail App Password — Google Account > Security > 2-Step Verification > App passwords
         (16 ký tự, BỎ HẾT dấu cách khi dán)
-      · Ba khoá payOS — trang quản trị merchant. Chưa có thì gõ `chua-co` rồi bật PAYMENT_SANDBOX.
+      · Ba khoá payOS — trang quản trị merchant. PHẢI là khoá thật: payOS không có sandbox, và cả
+        script này lẫn service payment (ProductionHardening) đều từ chối giá trị giữ chỗ. Chưa có
+        khoá thì bỏ trống (Enter) rồi chạy lại khi đã có — ĐỪNG nhập tạm một giá trị cho qua bước.
 
     Bỏ trống rồi Enter = giữ giá trị đang có.
 ASKNOTE
@@ -167,9 +202,9 @@ ASKNOTE
     ask SMTP_USER          str "Tài khoản Gmail gửi thư" "" email
     ask SMTP_FROM          str "Địa chỉ hiện ở ô Người gửi" "" email
     ask SMTP_PASSWORD      sec "Gmail App Password (không hiện khi gõ)"
-    ask PAYOS_CLIENT_ID    sec "payOS Client ID"
-    ask PAYOS_API_KEY      sec "payOS API Key"
-    ask PAYOS_CHECKSUM_KEY sec "payOS Checksum Key — khoá ký webhook, lộ là giả được 'đã trả tiền'"
+    ask PAYOS_CLIENT_ID    sec "payOS Client ID" "" payos
+    ask PAYOS_API_KEY      sec "payOS API Key" "" payos
+    ask PAYOS_CHECKSUM_KEY sec "payOS Checksum Key — khoá ký webhook, lộ là giả được 'đã trả tiền'" "" payos
   fi
 
   # Đọc lại — LUÔN chạy, kể cả khi đã bỏ qua phần hỏi.
@@ -196,9 +231,9 @@ ASKNOTE
       SMTP_USER)  ask SMTP_USER str "Tài khoản Gmail gửi thư" "" email ;;
       SMTP_FROM)  ask SMTP_FROM str "Địa chỉ hiện ở ô Người gửi" "" email ;;
       SMTP_PASSWORD)      ask SMTP_PASSWORD      sec "Gmail App Password" ;;
-      PAYOS_CLIENT_ID)    ask PAYOS_CLIENT_ID    sec "payOS Client ID" ;;
-      PAYOS_API_KEY)      ask PAYOS_API_KEY      sec "payOS API Key" ;;
-      PAYOS_CHECKSUM_KEY) ask PAYOS_CHECKSUM_KEY sec "payOS Checksum Key" ;;
+      PAYOS_CLIENT_ID)    ask PAYOS_CLIENT_ID    sec "payOS Client ID" "" payos ;;
+      PAYOS_API_KEY)      ask PAYOS_API_KEY      sec "payOS API Key" "" payos ;;
+      PAYOS_CHECKSUM_KEY) ask PAYOS_CHECKSUM_KEY sec "payOS Checksum Key" "" payos ;;
       *) echo "    Enter để đi tiếp, hoặc gõ tên biến cần sửa (ví dụ: SMTP_USER)." ;;
     esac
   done
@@ -218,6 +253,22 @@ if phase 3 "Kiểm đủ biến bắt buộc"; then
     die "Thiếu $(echo $missing | wc -w) biến bắt buộc. Chạy lại và nhập ở giai đoạn 2."
   fi
   ok "$(echo "$req" | wc -l) biến bắt buộc đã có đủ"
+
+  # Kiểm GIÁ TRỊ payOS đã nằm trong Parameter Store, không chỉ kiểm sự có mặt: một lần chạy trước có
+  # thể đã nạp giá trị giữ chỗ (script cũ còn gợi ý gõ `chua-co`), và `have` ở trên chỉ thấy "có tên".
+  # Chạy cả khi giai đoạn 2 bị SKIP. Không in giá trị, chỉ in tên và lý do.
+  bad_payos=""
+  for v in PAYOS_CLIENT_ID PAYOS_API_KEY PAYOS_CHECKSUM_KEY; do
+    val=$(aws ssm get-parameter --name "$PREFIX/$v" --with-decryption \
+            --query Parameter.Value --output text 2>/dev/null || true)
+    why=$(payos_problem "$v" "$val")
+    if [ -n "$why" ]; then
+      printf '      - %s %s\n' "$v" "$why"
+      bad_payos="$bad_payos $v"
+    fi
+  done
+  [ -z "$bad_payos" ] || die "Khoá payOS không dùng được:$bad_payos. Chạy lại; ở bước 'Đọc lại' gõ tên biến để nhập khoá thật."
+  ok "ba khoá payOS không phải giá trị giữ chỗ"
 
   # Tạo ngân sách Ở ĐÂY, không ở bootstrap: email đến từ SUPER_ADMIN_EMAILS, mà biến đó chỉ vừa
   # được nạp ở giai đoạn 2. Gọi trong bootstrap thì lần chạy đầu luôn bỏ qua và không ai nhận ra.

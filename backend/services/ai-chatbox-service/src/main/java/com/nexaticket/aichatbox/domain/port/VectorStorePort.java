@@ -75,7 +75,7 @@ public interface VectorStorePort {
             UUID eventId,
             String eventTitle,
             String content,
-            com.nexaticket.aichatbox.domain.model.RefundPolicy refundPolicy,
+            com.nexaticket.kernel.refund.RefundPolicy refundPolicy,
             boolean published);
 
     /** Quy định kể cả bản nháp — đường của người soạn. */

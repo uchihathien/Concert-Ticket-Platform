@@ -1,6 +1,6 @@
 {
   "enabledPlugins": {
-    "bmad-planning-orchestrator@bmad-method-harness": true
+    "bmad-planning-orchestrator@bmad-method-harness": false
   },
   "extraKnownMarketplaces": {
     "bmad-method-harness": {

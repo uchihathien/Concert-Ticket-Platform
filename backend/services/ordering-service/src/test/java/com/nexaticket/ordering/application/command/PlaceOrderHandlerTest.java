@@ -82,7 +82,7 @@ class PlaceOrderHandlerTest {
                 payments,
                 new OrderTransactions(orders, sagas, outbox),
                 Clock.fixed(NOW, ZoneOffset.UTC),
-                new OrderingProperties(WINDOW, Duration.ofSeconds(2), Duration.ofSeconds(15)));
+                new OrderingProperties(WINDOW, Duration.ofSeconds(2), Duration.ofSeconds(15), null));
 
         when(orders.findByHoldId(holdId)).thenReturn(Optional.empty());
         when(inventory.reserve(any(), eq(holdId), eq(userId))).thenReturn(reservation(1_500_000L, 1_500_000L));
@@ -469,6 +469,40 @@ class PlaceOrderHandlerTest {
             verify(inventory).cancelReservation(any());
             verifyNoInteractions(outbox);
             assertThat(sagas.last().status()).isEqualTo(SagaStatus.COMPENSATED);
+        }
+    }
+
+    @Nested
+    @DisplayName("G2 — job quét đã nhận saga trong lúc tiến trình gốc chỉ chậm")
+    class SagaBiJobQuetNhan {
+
+        @Test
+        @DisplayName("Chốt COMPLETED thua: KHÔNG phát sự kiện order.created, bù trừ lại, khách nhận 503")
+        void khong_ghi_don_len_ghe_da_nha() {
+            // Mô phỏng: giữa lúc tiến trình gốc đang chậm ở bước mở intent, job quét thấy saga STARTED
+            // quá hạn, đổi nó sang COMPENSATION_PENDING và nhả ghế. Khi tiến trình gốc tới bước chốt,
+            // trạng thái trong database không còn là STARTED.
+            sagas.completionWins = false;
+
+            assertThatThrownBy(() -> handler.handle(command(null)))
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(OrderingErrorCode.CHECKOUT_UNAVAILABLE));
+
+            verifyNoInteractions(outbox);
+            // Bù trừ idempotent: gọi lại cho chắc, vì ghế có thể đã bị nhả rồi.
+            verify(payments).cancelIntent(any());
+            verify(inventory).cancelReservation(any());
+            assertThat(sagas.last().status()).isEqualTo(SagaStatus.COMPENSATED);
+        }
+
+        @Test
+        @DisplayName("Chốt COMPLETED thắng (đường bình thường): phát order.created đúng một lần")
+        void chot_thang_thi_phat_su_kien() {
+            handler.handle(command(null));
+
+            Order saved = savedOrder();
+            verify(outbox).orderCreated(saved);
+            assertThat(sagas.writes)
+                    .anyMatch(w -> w.op().equals("updateIfStatus") && w.status() == SagaStatus.COMPLETED);
         }
     }
 }

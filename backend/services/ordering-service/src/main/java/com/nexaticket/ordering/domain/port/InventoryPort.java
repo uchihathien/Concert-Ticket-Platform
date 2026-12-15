@@ -22,6 +22,19 @@ public interface InventoryPort {
     void cancelReservation(UUID orderId);
 
     /**
+     * Giành lại ghế cho một đơn đã bị nhả (hết hạn / huỷ) nhưng sau đó admin xác nhận tiền đã vào đúng đơn.
+     * Idempotent: đã SETTLED thì không đổi gì.
+     *
+     * <p>All-or-nothing: chỉ thành công khi <b>mọi</b> ghế của đơn còn trống (hoặc vẫn đang được đơn giữ).
+     * Một ghế đã bán cho người khác thì cả lần giành thất bại và không ghế nào bị đụng tới.
+     *
+     * @throws SeatsUnavailableException (mã {@code SEAT_UNAVAILABLE}) khi có ghế đã thuộc về người khác — đơn
+     *     không thể được xác nhận, chỉ còn đường hoàn tiền
+     * @throws RemoteCallException khi mạng hỏng; chưa biết đã giành được hay chưa, và gọi lại là an toàn
+     */
+    void reclaimReservation(UUID orderId);
+
+    /**
      * Chi tiết chỗ đã đặt, đủ để dựng dòng đơn hàng mà không cần gọi thêm lần nữa.
      *
      * @param eventId sự kiện của suất diễn. Ordering không dùng, nhưng nó phải đi kèm mọi sự kiện

@@ -4,8 +4,11 @@ package com.nexaticket.catalog.application.command;
 import com.nexaticket.catalog.application.CatalogAccess;
 import com.nexaticket.catalog.application.CatalogErrorCode;
 import com.nexaticket.catalog.domain.model.Event;
+import com.nexaticket.catalog.domain.model.EventStatus;
 import com.nexaticket.catalog.domain.port.EventRepository;
+import com.nexaticket.platform.outbox.OutboxWriter;
 import com.nexaticket.platform.web.error.ApiException;
+import java.time.Clock;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,30 +28,44 @@ import org.springframework.transaction.annotation.Transactional;
  *       thái đổi, và sự kiện biến khỏi trang công khai.
  * </ul>
  *
- * <p>Không phát sự kiện nào sang Inventory. Điều đó có thể phản trực giác — huỷ mà tồn kho vẫn còn
- * bán được — nhưng "không bán nữa" đúng ra phải làm bằng cách đóng cửa bán, và gộp hai thao tác vào
- * một nút sẽ khiến việc huỷ trở nên không thể đảo ngược ở ba service cùng lúc. Hoàn tiền là quy
- * trình ngoài hệ thống ở MVP (docs/02-catalog-admin/state-machines.md).
+ * <p><b>Huỷ thì dừng bán.</b> Bản trước không báo gì cho Inventory, với lý lẽ rằng "không bán nữa"
+ * là việc của cửa bán. Nhưng một sự kiện đã huỷ thì không còn đường nào để đóng cửa bán: suất không
+ * sửa được nữa, đồng bộ lại chỉ dành cho sự kiện đang bán. Kết quả là vé của một sự kiện đã huỷ vẫn
+ * bán được tới hết {@code salesCloseAt}, và mỗi vé bán thêm là một khoản phải hoàn. Nên huỷ phát
+ * {@code session.sales_halted} cho từng suất — chỉ đóng cửa giữ chỗ, không xoá ghế, không đụng vé
+ * đã phát. Hoàn tiền cho vé đã bán vẫn là quy trình riêng (docs/02-catalog-admin/state-machines.md).
  */
 @Service
 public class CancelEventHandler {
 
     private final EventRepository events;
+    private final OutboxWriter outbox;
     private final CatalogAccess access;
+    private final Clock clock;
 
-    public CancelEventHandler(EventRepository events, CatalogAccess access) {
+    public CancelEventHandler(EventRepository events, OutboxWriter outbox, CatalogAccess access, Clock clock) {
         this.events = events;
+        this.outbox = outbox;
         this.access = access;
+        this.clock = clock;
     }
 
     @Transactional
     public void cancel(UUID organizationId, UUID eventId) {
         Event event = load(organizationId, eventId);
-        if (event.status() == com.nexaticket.catalog.domain.model.EventStatus.CANCELLED) {
+        if (event.status() == EventStatus.CANCELLED) {
             throw new ApiException(CatalogErrorCode.INVALID_EVENT_STATE, "Sự kiện đã huỷ rồi");
         }
+        // Bản nháp chưa từng có tồn kho bên Inventory, nên không có cửa nào để đóng. UNPUBLISHED
+        // thì vẫn phát: sự kiện có thể đã bị rút xuống từ trước khi message này tồn tại.
+        boolean hasInventory = event.status() != EventStatus.DRAFT;
+
         event.cancel();
         events.update(event);
+        if (hasInventory) {
+            SessionSalesHaltedPayload.appendForEachSession(
+                    outbox, event, SessionSalesHaltedPayload.REASON_CANCELLED, clock.instant());
+        }
     }
 
     @Transactional

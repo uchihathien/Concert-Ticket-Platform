@@ -226,6 +226,30 @@ class GatewayRouteTableTest {
     }
 
     @ParameterizedTest
+    @CsvSource(
+            delimiter = '|',
+            value = {
+                "POST|/v1/orders/0f8c/refund-requests|ordering|8093",
+                "GET|/v1/orders/0f8c/refund-requests|ordering|8093",
+                "POST|/v1/platform/orders/0f8c/refund|ordering-platform|8093",
+                "GET|/v1/platform/refund-requests|ordering-platform|8093",
+                "POST|/v1/platform/refund-requests/0f8c/approve|ordering-platform|8093",
+                "POST|/v1/platform/refund-requests/0f8c/reject|ordering-platform|8093",
+                "GET|/v1/platform/payments/unmatched|payment-platform|8095",
+                "POST|/v1/platform/payments/unmatched/0f8c/resolve|payment-platform|8095",
+                "GET|/v1/platform/refund-transfers|payment-platform|8095",
+                "POST|/v1/platform/refund-transfers/0f8c/complete|payment-platform|8095"
+            })
+    @DisplayName("hoàn tiền và tiền treo: mỗi endpoint quản trị có route tới đúng service")
+    void hoan_tien_co_route(String method, String path, String routeId, int port) {
+        Optional<RouteDef> route = match(HttpMethod.valueOf(method), path);
+
+        assertThat(route).as("Không route nào khớp %s %s", method, path).isPresent();
+        assertThat(route.get().id()).isEqualTo(routeId);
+        assertThat(route.get().uri().getPort()).isEqualTo(port);
+    }
+
+    @ParameterizedTest
     @ValueSource(
             strings = {
                 // Open Host Service của từng service — danh sách lấy từ @RequestMapping("/internal/...")
@@ -237,6 +261,11 @@ class GatewayRouteTableTest {
                 "/internal/tickets",
                 "/internal/reservations",
                 "/internal/reservations/0f8c/settle",
+                "/internal/reservations/0f8c/reclaim",
+                "/internal/tickets/orders/0f8c/summary",
+                "/internal/orders/0f8c/confirm-resolved",
+                "/internal/orders/0f8c/refund-resolved",
+                "/internal/refund-policies/0f8c",
                 "/internal/sessions/0f8c",
                 "/internal/sessions/0f8c/pricing",
                 "/internal/sessions/0f8c/seat-status",

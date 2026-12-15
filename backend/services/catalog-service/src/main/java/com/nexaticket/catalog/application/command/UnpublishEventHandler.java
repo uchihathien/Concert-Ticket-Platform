@@ -5,32 +5,38 @@ import com.nexaticket.catalog.application.CatalogAccess;
 import com.nexaticket.catalog.application.CatalogErrorCode;
 import com.nexaticket.catalog.domain.model.Event;
 import com.nexaticket.catalog.domain.port.EventRepository;
+import com.nexaticket.platform.outbox.OutboxWriter;
 import com.nexaticket.platform.web.error.ApiException;
+import java.time.Clock;
 import java.util.UUID;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 
 /**
- * Rút sự kiện khỏi trang công khai.
+ * Rút sự kiện khỏi trang công khai, và dừng bán thêm.
  *
- * <p>Không phát sự kiện nào sang Inventory, và đó là quyết định có chủ đích: tồn kho vẫn còn, ghế
- * đã bán vẫn thuộc về người mua, vé đã phát vẫn quét được ở cửa. "Rút xuống" chỉ có nghĩa là
- * <b>không bán thêm nữa</b>. Xoá tồn kho ở đây sẽ biến một thao tác sửa nội dung thành một sự cố
- * mất vé của khách.
+ * <p>Tồn kho vẫn còn, ghế đã bán vẫn thuộc về người mua, vé đã phát vẫn quét được ở cửa. "Rút
+ * xuống" chỉ có nghĩa là <b>không bán thêm nữa</b> — và để câu đó đúng thì Inventory phải được báo.
+ * Bản trước chỉ đổi một cột ở Catalog: trang công khai biến mất, nhưng ai còn giữ link trực tiếp
+ * tới suất diễn vẫn giữ chỗ và trả tiền được tới hết cửa bán.
  *
- * <p>Cửa bán vẫn còn hiệu lực bên Inventory sau khi rút xuống. Khách không tìm thấy sự kiện qua
- * trang công khai nữa, nhưng ai đang giữ link trực tiếp tới suất diễn thì vẫn giữ chỗ được. Muốn
- * chặn hẳn thì đóng cửa bán, đó là một thao tác khác và nên như vậy.
+ * <p>Thứ được phát là {@code session.sales_halted}, <b>không phải</b> lệnh xoá tồn kho: Inventory
+ * chỉ đóng cửa giữ chỗ của suất, không đụng một ghế nào. Publish lại là mở bán lại — mốc publish
+ * mới hơn mốc dừng thì thắng ({@link SessionSalesHaltedPayload}).
  */
 @Service
 public class UnpublishEventHandler {
 
     private final EventRepository events;
+    private final OutboxWriter outbox;
     private final CatalogAccess access;
+    private final Clock clock;
 
-    public UnpublishEventHandler(EventRepository events, CatalogAccess access) {
+    public UnpublishEventHandler(EventRepository events, OutboxWriter outbox, CatalogAccess access, Clock clock) {
         this.events = events;
+        this.outbox = outbox;
         this.access = access;
+        this.clock = clock;
     }
 
     @Transactional
@@ -45,5 +51,7 @@ public class UnpublishEventHandler {
 
         event.unpublish();
         events.update(event);
+        SessionSalesHaltedPayload.appendForEachSession(
+                outbox, event, SessionSalesHaltedPayload.REASON_UNPUBLISHED, clock.instant());
     }
 }

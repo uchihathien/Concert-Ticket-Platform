@@ -18,11 +18,13 @@ import com.nexaticket.ordering.domain.port.PaymentPort;
 import com.nexaticket.ordering.domain.port.RemoteCallException;
 import com.nexaticket.ordering.support.RecordingSagaRepository;
 import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.DisplayName;
+import org.junit.jupiter.api.Nested;
 import org.junit.jupiter.api.Test;
 import org.mockito.InOrder;
 
@@ -30,6 +32,7 @@ import org.mockito.InOrder;
 class CompensationSweeperTest {
 
     private static final Instant NOW = Instant.parse("2026-09-08T10:00:00Z");
+    private static final Duration STARTED_TIMEOUT = Duration.ofMinutes(3);
 
     private RecordingSagaRepository sagas;
     private InventoryPort inventory;
@@ -42,7 +45,27 @@ class CompensationSweeperTest {
         inventory = mock(InventoryPort.class);
         payments = mock(PaymentPort.class);
         OrderTransactions tx = new OrderTransactions(mock(OrderRepository.class), sagas, mock(OutboxPort.class));
-        sweeper = new CompensationSweeper(sagas, inventory, payments, tx, Clock.fixed(NOW, ZoneOffset.UTC));
+        sweeper = new CompensationSweeper(
+                sagas,
+                inventory,
+                payments,
+                tx,
+                Clock.fixed(NOW, ZoneOffset.UTC),
+                new OrderingProperties(null, null, null, STARTED_TIMEOUT));
+    }
+
+    private CheckoutSaga stuckStarted(boolean seats, boolean intent) {
+        // Job nhận saga rồi đã chuyển nó sang COMPENSATION_PENDING; kho giả mô phỏng đúng kết quả đó.
+        CheckoutSaga saga = CheckoutSaga.rehydrate(
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                UUID.randomUUID(),
+                SagaStatus.COMPENSATION_PENDING,
+                seats,
+                intent,
+                0);
+        sagas.stale.add(saga);
+        return saga;
     }
 
     private CheckoutSaga pending(boolean seats, boolean intent, int attempts) {
@@ -122,5 +145,83 @@ class CompensationSweeperTest {
         assertThat(broken.status()).isEqualTo(SagaStatus.COMPENSATION_PENDING);
         verify(inventory, never()).cancelReservation(broken.orderId());
         assertThat(sagas.writes).hasSize(2);
+    }
+
+    @Nested
+    @DisplayName("G2 — saga kẹt ở STARTED quá hạn (tiến trình chết giữa reserve ghế và ghi đơn)")
+    class SagaKetOStarted {
+
+        @Test
+        @DisplayName("Mốc quét tính từ bây giờ trừ ngưỡng cấu hình, lô tối đa 50, lý do được ghi lại")
+        void moc_quet_va_gioi_han_lo() {
+            sweeper.runOnce();
+
+            assertThat(sagas.lastStaleBefore).isEqualTo(NOW.minus(STARTED_TIMEOUT));
+            assertThat(sagas.lastStaleBatchSize).isEqualTo(50);
+            assertThat(sagas.lastStaleReason).isEqualTo(CompensationSweeper.STALE_REASON);
+        }
+
+        @Test
+        @DisplayName("Ghế đã đặt mà chưa có đơn: nhả ghế, đóng intent, saga sang COMPENSATED")
+        void nha_ghe_cua_saga_da_chet() {
+            CheckoutSaga saga = stuckStarted(true, true);
+
+            assertThat(sweeper.runOnce()).isEqualTo(1);
+
+            InOrder sequence = inOrder(payments, inventory);
+            sequence.verify(payments).cancelIntent(saga.orderId());
+            sequence.verify(inventory).cancelReservation(saga.orderId());
+            assertThat(saga.status()).isEqualTo(SagaStatus.COMPENSATED);
+            assertThat(sagas.last().status()).isEqualTo(SagaStatus.COMPENSATED);
+        }
+
+        @Test
+        @DisplayName("Chết ngay sau khi đặt chỗ, chưa mở intent: chỉ nhả ghế, không đụng payment")
+        void chet_truoc_khi_mo_intent() {
+            CheckoutSaga saga = stuckStarted(true, false);
+
+            sweeper.runOnce();
+
+            verifyNoInteractions(payments);
+            verify(inventory).cancelReservation(saga.orderId());
+        }
+
+        @Test
+        @DisplayName("Chết trước cả khi đặt chỗ: không có gì để bù trừ, không gọi service nào")
+        void chet_truoc_khi_dat_cho() {
+            CheckoutSaga saga = stuckStarted(false, false);
+
+            assertThat(sweeper.runOnce()).isEqualTo(1);
+
+            verifyNoInteractions(payments, inventory);
+            assertThat(saga.status()).isEqualTo(SagaStatus.COMPENSATED);
+        }
+
+        @Test
+        @DisplayName("Inventory vẫn chết lúc quét: saga ở lại COMPENSATION_PENDING để lượt sau thử tiếp")
+        void inventory_chet_thi_cho_luot_sau() {
+            CheckoutSaga saga = stuckStarted(true, false);
+            doThrow(new RemoteCallException("inventory", "van chet", null))
+                    .when(inventory)
+                    .cancelReservation(saga.orderId());
+
+            assertThat(sweeper.runOnce()).isZero();
+
+            assertThat(saga.status()).isEqualTo(SagaStatus.COMPENSATION_PENDING);
+            assertThat(saga.attempts()).isEqualTo(1);
+            assertThat(saga.isSeatsReserved()).isTrue();
+        }
+
+        @Test
+        @DisplayName("Cả hai nguồn trong một lượt: saga STARTED quá hạn và saga COMPENSATION_PENDING cùng được dọn")
+        void hai_nguon_trong_mot_luot() {
+            CheckoutSaga dead = stuckStarted(true, false);
+            CheckoutSaga failed = pending(true, false, 3);
+
+            assertThat(sweeper.runOnce()).isEqualTo(2);
+
+            verify(inventory).cancelReservation(dead.orderId());
+            verify(inventory).cancelReservation(failed.orderId());
+        }
     }
 }

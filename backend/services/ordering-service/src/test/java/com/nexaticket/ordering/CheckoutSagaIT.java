@@ -5,7 +5,9 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.nexaticket.ordering.application.command.CompensationSweeper;
+import com.nexaticket.ordering.application.command.OrderTransactions;
 import com.nexaticket.ordering.application.command.PlaceOrderHandler;
+import com.nexaticket.ordering.domain.model.CheckoutSaga;
 import com.nexaticket.ordering.domain.model.SagaStatus;
 import com.nexaticket.ordering.domain.port.CheckoutSagaRepository;
 import com.nexaticket.ordering.domain.port.OrderRepository;
@@ -53,6 +55,10 @@ class CheckoutSagaIT extends OrderingTestBase {
 
     @BeforeEach
     void resetFakes() {
+        // Container Postgres được dùng lại giữa các lần chạy, và claimCompensationPending chỉ lấy 50
+        // saga cũ nhất: saga treo do các ca trước (hay lần chạy trước) để lại sẽ đẩy saga của ca hiện
+        // tại ra khỏi lô, khiến test đỏ chập chờn theo số lần đã chạy. Chỉ dọn hai trạng thái "chưa xong".
+        jdbc.update("DELETE FROM checkout_sagas WHERE status IN ('STARTED', 'COMPENSATION_PENDING')");
         inventory.reserveTimesOut = false;
         inventory.refuseWithCode = null;
         inventory.cancelFails = false;
@@ -209,6 +215,111 @@ class CheckoutSagaIT extends OrderingTestBase {
 
         assertThat(order.discount().amountVnd()).isEqualTo(10_000);
         assertThat(result.totalVnd()).isEqualTo(3_000_000 - 10_000);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // G2 — saga kẹt ở STARTED: tiến trình chết giữa "ghế đã RESERVED" và "đơn đã được ghi"
+    // ---------------------------------------------------------------------------------------------
+
+    @Autowired
+    OrderTransactions orderTx;
+
+    /** Một saga mà tiến trình đã chết ngay sau bước đặt chỗ: cờ ghế đã bật, chưa có đơn nào. */
+    private UUID deadSaga(boolean seatsReserved, boolean intentOpen, String idleFor) {
+        UUID orderId = UUID.randomUUID();
+        CheckoutSaga saga = CheckoutSaga.start(orderId, UUID.randomUUID(), UUID.randomUUID());
+        sagas.save(saga);
+        if (seatsReserved) {
+            saga.seatsReserved();
+        }
+        if (intentOpen) {
+            saga.paymentIntentOpened();
+        }
+        sagas.update(saga);
+        // Cho nó "nằm yên" lâu, thay vì thật sự chờ.
+        jdbc.update(
+                "UPDATE checkout_sagas SET updated_at = now() - CAST(? AS interval) WHERE order_id = ?",
+                idleFor,
+                orderId);
+        return orderId;
+    }
+
+    @Test
+    @DisplayName("G2: saga STARTED nằm yên quá hạn bị nhận, ghế và intent được nhả, saga COMPENSATED")
+    void saga_started_qua_han_duoc_don() {
+        UUID dead = deadSaga(true, true, "10 minutes");
+
+        sweeper.runOnce();
+
+        assertThat(inventory.cancelledOrders).contains(dead);
+        assertThat(payment.cancelledIntents).contains(dead);
+        assertThat(sagas.findByOrderId(dead).orElseThrow().status()).isEqualTo(SagaStatus.COMPENSATED);
+    }
+
+    @Test
+    @DisplayName("G2: saga STARTED còn mới (tiến trình khác đang chạy) KHÔNG bị đụng tới")
+    void saga_started_con_moi_khong_bi_dung() {
+        UUID alive = deadSaga(true, true, "5 seconds");
+
+        sweeper.runOnce();
+
+        assertThat(inventory.cancelledOrders).doesNotContain(alive);
+        assertThat(sagas.findByOrderId(alive).orElseThrow().status()).isEqualTo(SagaStatus.STARTED);
+    }
+
+    @Test
+    @DisplayName("G2: inventory chết lúc quét thì saga ở COMPENSATION_PENDING, lượt sau dọn nốt")
+    void saga_started_inventory_chet_thi_lan_sau_don_not() {
+        UUID dead = deadSaga(true, false, "10 minutes");
+        inventory.cancelFails = true;
+
+        sweeper.runOnce();
+
+        assertThat(sagas.findByOrderId(dead).orElseThrow().status()).isEqualTo(SagaStatus.COMPENSATION_PENDING);
+
+        inventory.cancelFails = false;
+        jdbc.update("UPDATE checkout_sagas SET updated_at = now() - interval '5 minutes' WHERE order_id = ?", dead);
+        sweeper.runOnce();
+
+        assertThat(inventory.cancelledOrders).contains(dead);
+        assertThat(sagas.findByOrderId(dead).orElseThrow().status()).isEqualTo(SagaStatus.COMPENSATED);
+    }
+
+    @Test
+    @DisplayName("G2: nhận saga là nguyên tử — nhận hai lần liên tiếp, lần hai không thấy lại saga đó")
+    void nhan_saga_la_nguyen_tu() {
+        UUID dead = deadSaga(true, false, "10 minutes");
+
+        var first = sagas.claimStaleStarted(java.time.Instant.now().minusSeconds(120), 50, "test");
+        var second = sagas.claimStaleStarted(java.time.Instant.now().minusSeconds(120), 50, "test");
+
+        assertThat(first).extracting(CheckoutSaga::orderId).contains(dead);
+        assertThat(first).allSatisfy(s -> assertThat(s.status()).isEqualTo(SagaStatus.COMPENSATION_PENDING));
+        assertThat(second).extracting(CheckoutSaga::orderId).doesNotContain(dead);
+    }
+
+    @Test
+    @DisplayName("G2: tiến trình gốc đến muộn sau khi job quét đã nhận saga KHÔNG ghi được đơn (rollback)")
+    void tien_trinh_den_muon_khong_ghi_duoc_don() {
+        UUID orderId = UUID.randomUUID();
+        CheckoutSaga lateSaga = CheckoutSaga.start(orderId, UUID.randomUUID(), UUID.randomUUID());
+        sagas.save(lateSaga);
+        lateSaga.seatsReserved();
+        sagas.update(lateSaga);
+        jdbc.update("UPDATE checkout_sagas SET updated_at = now() - interval '10 minutes' WHERE order_id = ?", orderId);
+
+        // Job quét nhận saga (coi như đã chết) — database giờ là COMPENSATION_PENDING.
+        sweeper.runOnce();
+
+        // Tiến trình gốc, chỉ chậm chứ chưa chết, tới bước ghi đơn.
+        var late = com.nexaticket.ordering.support.OrderFixtures.awaiting(UUID.randomUUID());
+        assertThatThrownBy(() -> orderTx.persistOrder(late, lateSaga))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("không còn ở STARTED");
+
+        // Transaction rollback: không có đơn nào nằm trên ghế đã bị nhả.
+        assertThat(orders.findById(late.id())).isEmpty();
+        assertThat(sagas.findByOrderId(orderId).orElseThrow().status()).isNotEqualTo(SagaStatus.COMPLETED);
     }
 
     private static String codeOf(Runnable action) {

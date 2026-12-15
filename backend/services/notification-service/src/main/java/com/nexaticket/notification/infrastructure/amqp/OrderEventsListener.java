@@ -7,6 +7,7 @@ import com.nexaticket.notification.domain.model.EmailTemplate;
 import com.nexaticket.notification.domain.port.RecipientDirectory;
 import com.nexaticket.platform.idempotency.ConsumedEvent;
 import java.util.UUID;
+import java.util.function.Function;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.amqp.core.Message;
@@ -37,6 +38,8 @@ public class OrderEventsListener {
     private static final Logger log = LoggerFactory.getLogger(OrderEventsListener.class);
     private static final String PAID_QUEUE = "notification.ordering.paid";
     private static final String EXPIRED_QUEUE = "notification.ordering.expired";
+    private static final String REFUNDED_QUEUE = "notification.ordering.refunded";
+    private static final String REFUND_REJECTED_QUEUE = "notification.ordering.refund-rejected";
 
     private final QueueNotificationHandler queueNotification;
     private final RecipientDirectory recipients;
@@ -61,7 +64,30 @@ public class OrderEventsListener {
         queue(message, EmailTemplate.ORDER_EXPIRED);
     }
 
+    /** {@code order.refunded}: thư "đã hoàn tiền" kèm số tiền. Idempotent theo eventId như mọi thư khác. */
+    @RabbitListener(queues = REFUNDED_QUEUE)
+    @Transactional
+    public void onOrderRefunded(Message message) {
+        queue(message, EmailTemplate.ORDER_REFUNDED, event -> {
+            long amount = event.number("refundAmountVnd");
+            return amount <= 0
+                    ? null
+                    : String.format(java.util.Locale.US, "%,d đ", amount).replace(',', '.');
+        });
+    }
+
+    /** {@code order.refund-rejected}: thư "chưa được chấp nhận" kèm lý do admin ghi. */
+    @RabbitListener(queues = REFUND_REJECTED_QUEUE)
+    @Transactional
+    public void onRefundRejected(Message message) {
+        queue(message, EmailTemplate.REFUND_REJECTED, event -> event.text("adminNote"));
+    }
+
     private void queue(Message message, EmailTemplate template) {
+        queue(message, template, event -> null);
+    }
+
+    private void queue(Message message, EmailTemplate template, Function<ConsumedEvent, String> detailOf) {
         ConsumedEvent event;
         try {
             event = ConsumedEvent.from(message, json);
@@ -86,7 +112,7 @@ public class OrderEventsListener {
         }
 
         boolean queued = queueNotification.handle(new QueueNotificationHandler.Command(
-                event.eventId(), event.eventType(), recipient.email(), template, orderNumber));
+                event.eventId(), event.eventType(), recipient.email(), template, orderNumber, detailOf.apply(event)));
         if (queued) {
             log.info("Đã xếp thư {} cho đơn {}", template, orderNumber);
         }

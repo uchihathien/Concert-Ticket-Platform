@@ -2,9 +2,13 @@
 package com.nexaticket.ordering.interfaces.rest;
 
 import com.nexaticket.ordering.application.command.ConfirmPaymentHandler;
+import com.nexaticket.ordering.application.command.FlagOrderForReviewHandler;
+import com.nexaticket.ordering.application.command.ResolveSuspenseHandler;
 import com.nexaticket.ordering.application.query.OrderQueries;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotEmpty;
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Positive;
 import jakarta.validation.constraints.Size;
 import java.util.List;
 import java.util.Map;
@@ -29,10 +33,18 @@ public class InternalOrderController {
 
     private final OrderQueries queries;
     private final ConfirmPaymentHandler confirmPayment;
+    private final FlagOrderForReviewHandler flagForReview;
+    private final ResolveSuspenseHandler resolveSuspense;
 
-    public InternalOrderController(OrderQueries queries, ConfirmPaymentHandler confirmPayment) {
+    public InternalOrderController(
+            OrderQueries queries,
+            ConfirmPaymentHandler confirmPayment,
+            FlagOrderForReviewHandler flagForReview,
+            ResolveSuspenseHandler resolveSuspense) {
         this.queries = queries;
         this.confirmPayment = confirmPayment;
+        this.flagForReview = flagForReview;
+        this.resolveSuspense = resolveSuspense;
     }
 
     /** Ledger và Payout tra chứng từ gốc; bản này có hoa hồng, khác bản của khách. */
@@ -75,4 +87,51 @@ public class InternalOrderController {
 
     /** Tên field là hợp đồng với {@code OrderingHttpAdapter} của payment-service. */
     public record ConfirmPaymentResponse(String outcome) {}
+
+    /**
+     * payment-service gọi khi nhận một khoản tiền <b>không khớp</b> với đơn (trả thiếu, đến muộn).
+     * Khác {@code confirm-payment}: không bao giờ chuyển đơn sang PAID và không bao giờ phát vé.
+     * Idempotent — job đối soát của payment-service gọi lại khi lần đầu hỏng.
+     */
+    @PostMapping("/{orderId}/flag-review")
+    public FlagReviewResponse flagReview(@PathVariable UUID orderId, @Valid @RequestBody FlagReviewRequest request) {
+        return new FlagReviewResponse(
+                flagForReview.handle(orderId, request.reason()).name());
+    }
+
+    /** Tên field là hợp đồng với {@code OrderingHttpAdapter.FlagRequest} của payment-service. */
+    public record FlagReviewRequest(@Size(max = 1_000) String reason) {}
+
+    /** Tên field là hợp đồng với {@code OrderingHttpAdapter.FlagResponse} của payment-service. */
+    public record FlagReviewResponse(String outcome) {}
+
+    /**
+     * payment-service gọi khi admin chọn <b>xác nhận đã thu</b> cho một khoản tiền treo: đơn đã đóng → PAID,
+     * ghế được giành lại, {@code order.paid} phát ra kèm {@code unmatchedPaymentId}. Idempotent theo
+     * {@code unmatchedPaymentId}. 409 {@code SUSPENSE_MISMATCH} nếu tiền không khớp đơn,
+     * {@code SEATS_NO_LONGER_AVAILABLE} nếu ghế đã bán cho người khác (chỉ còn đường hoàn tiền).
+     */
+    @PostMapping("/{orderId}/confirm-resolved")
+    public ResolveResponse confirmResolved(
+            @PathVariable UUID orderId, @Valid @RequestBody ConfirmResolvedRequest request) {
+        return new ResolveResponse(resolveSuspense
+                .confirmPaid(orderId, request.unmatchedPaymentId(), request.amountVnd())
+                .name());
+    }
+
+    /** payment-service gọi khi admin chọn <b>hoàn</b> khoản tiền treo: đơn MANUAL_REVIEW → REFUNDED. Idempotent. */
+    @PostMapping("/{orderId}/refund-resolved")
+    public ResolveResponse refundResolved(
+            @PathVariable UUID orderId, @Valid @RequestBody RefundResolvedRequest request) {
+        return new ResolveResponse(resolveSuspense
+                .refundSuspense(orderId, request.unmatchedPaymentId(), request.reason())
+                .name());
+    }
+
+    /** Hợp đồng với {@code OrderingHttpAdapter} của payment-service. */
+    public record ConfirmResolvedRequest(@NotNull UUID unmatchedPaymentId, @Positive long amountVnd) {}
+
+    public record RefundResolvedRequest(@NotNull UUID unmatchedPaymentId, @Size(max = 1_000) String reason) {}
+
+    public record ResolveResponse(String outcome) {}
 }

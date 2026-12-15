@@ -114,4 +114,15 @@ public class InternalReservationController {
     public void settle(@PathVariable UUID orderId) {
         settleReservation.settle(orderId);
     }
+
+    /**
+     * Giành lại ghế cho một đơn đã bị nhả (hết hạn/huỷ) mà admin xác nhận tiền treo thuộc về đúng đơn đó.
+     * Ordering gọi trước khi chuyển đơn sang PAID. All-or-nothing: thiếu dù một ghế → 409 SEAT_UNAVAILABLE và
+     * không ghế nào đổi trạng thái. Idempotent: đặt chỗ đã SETTLED trả 204.
+     */
+    @PostMapping("/{orderId}/reclaim")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void reclaim(@PathVariable UUID orderId) {
+        settleReservation.reclaim(orderId);
+    }
 }

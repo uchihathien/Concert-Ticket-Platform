@@ -39,11 +39,33 @@ public interface SeatHoldRepository {
      */
     List<SeatHold> claimExpired(Instant now, int batchSize);
 
-    void createReservation(UUID orderId, UUID holdId, UUID eventSessionId);
+    /**
+     * @param expiresAt hạn cuối của đặt chỗ (G2): quá hạn mà vẫn {@code RESERVED} thì job dọn sẽ nhả
+     *     ghế — lưới cuối cùng khi Ordering chết giữa "ghế đã RESERVED" và "đơn đã được ghi"
+     */
+    void createReservation(UUID orderId, UUID holdId, UUID eventSessionId, Instant expiresAt);
+
+    /**
+     * Các đặt chỗ vẫn {@code RESERVED} mà đã quá hạn, cũ nhất trước.
+     *
+     * <p>Chỉ <b>liệt kê</b>, không khoá: việc nhả từng cái đi qua {@link #updateReservationStatus},
+     * vốn có điều kiện {@code WHERE status = 'RESERVED'} nên hai instance cùng dọn một đặt chỗ thì
+     * chỉ một bên thắng. Làm vậy để mỗi đặt chỗ có transaction riêng và một dòng hỏng không chặn cả lô.
+     */
+    List<UUID> findExpiredReservations(Instant now, int batchSize);
 
     Optional<UUID> findHoldIdByOrder(UUID orderId);
 
     int updateReservationStatus(UUID orderId, String status, Instant at);
+
+    /**
+     * Chuyển trạng thái đặt chỗ <b>chỉ khi</b> nó đang ở một trong {@code from}. Idempotent: lần hai trả 0.
+     * Dùng cho hoàn tiền (SETTLED/RESERVED → REFUNDED) và giành lại ghế (CANCELLED/EXPIRED → SETTLED).
+     */
+    int transitionReservation(UUID orderId, java.util.List<String> from, String to, Instant at);
+
+    /** Trạng thái hiện tại của đặt chỗ; rỗng nếu đơn không có đặt chỗ nào. */
+    Optional<String> findReservationStatus(UUID orderId);
 
     /** Vi phạm chốt chặn oversell ở database — nghĩa là cổng Redis đã để lọt. */
     class SeatAlreadyHeldException extends RuntimeException {

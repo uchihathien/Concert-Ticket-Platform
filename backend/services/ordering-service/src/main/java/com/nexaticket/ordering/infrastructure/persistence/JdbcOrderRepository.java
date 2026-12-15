@@ -137,17 +137,26 @@ public class JdbcOrderRepository implements OrderRepository {
     }
 
     @Override
-    public void updateStatus(Order order) {
-        jdbc.update(
+    public boolean updateStatus(Order order, OrderStatus expected) {
+        // `AND status = ?` là toàn bộ ý nghĩa của phương thức này. Postgres chạy READ COMMITTED:
+        // nếu một transaction khác đang giữ khoá dòng, câu lệnh này chờ nó commit rồi ĐÁNH GIÁ LẠI
+        // điều kiện trên bản ghi mới — nên bên thua cuộc thấy 0 dòng thay vì ghi đè.
+        int rows = jdbc.update(
                 """
-                UPDATE orders SET status = ?, paid_at = ?, closed_at = ?, close_reason = ?
-                 WHERE id = ?
+                UPDATE orders SET status = ?, paid_at = ?, closed_at = ?, close_reason = ?,
+                                  refunded_at = ?, refund_reason = ?, resolved_unmatched_id = ?
+                 WHERE id = ? AND status = ?
                 """,
                 order.status().name(),
                 order.paidAt() == null ? null : Timestamp.from(order.paidAt()),
                 order.closedAt() == null ? null : Timestamp.from(order.closedAt()),
                 order.closeReason(),
-                order.id());
+                order.refundedAt() == null ? null : Timestamp.from(order.refundedAt()),
+                order.refundReason(),
+                order.resolvedUnmatchedId(),
+                order.id(),
+                expected.name());
+        return rows == 1;
     }
 
     @Override
@@ -178,29 +187,35 @@ public class JdbcOrderRepository implements OrderRepository {
                 """
                 SELECT id, order_number, event_session_id, event_id, organization_id, user_id,
                        hold_id, status, promotion_code, payment_reference, vietqr_payload,
-                       checkout_url, payment_expires_at, paid_at
+                       checkout_url, payment_expires_at, paid_at, refunded_at, refund_reason,
+                       resolved_unmatched_id
                   FROM orders
                 """
                         + where,
                 (rs, i) -> {
                     UUID id = rs.getObject("id", UUID.class);
                     Timestamp paidAt = rs.getTimestamp("paid_at");
+                    Timestamp refundedAt = rs.getTimestamp("refunded_at");
                     return Order.rehydrate(
-                            id,
-                            rs.getString("order_number"),
-                            rs.getObject("event_session_id", UUID.class),
-                            rs.getObject("event_id", UUID.class),
-                            rs.getObject("organization_id", UUID.class),
-                            rs.getObject("user_id", UUID.class),
-                            rs.getObject("hold_id", UUID.class),
-                            itemsOf(id),
-                            rs.getString("promotion_code"),
-                            rs.getTimestamp("payment_expires_at").toInstant(),
-                            OrderStatus.valueOf(rs.getString("status")),
-                            rs.getString("payment_reference"),
-                            rs.getString("vietqr_payload"),
-                            rs.getString("checkout_url"),
-                            paidAt == null ? null : paidAt.toInstant());
+                                    id,
+                                    rs.getString("order_number"),
+                                    rs.getObject("event_session_id", UUID.class),
+                                    rs.getObject("event_id", UUID.class),
+                                    rs.getObject("organization_id", UUID.class),
+                                    rs.getObject("user_id", UUID.class),
+                                    rs.getObject("hold_id", UUID.class),
+                                    itemsOf(id),
+                                    rs.getString("promotion_code"),
+                                    rs.getTimestamp("payment_expires_at").toInstant(),
+                                    OrderStatus.valueOf(rs.getString("status")),
+                                    rs.getString("payment_reference"),
+                                    rs.getString("vietqr_payload"),
+                                    rs.getString("checkout_url"),
+                                    paidAt == null ? null : paidAt.toInstant())
+                            .withRefundState(
+                                    refundedAt == null ? null : refundedAt.toInstant(),
+                                    rs.getString("refund_reason"),
+                                    rs.getObject("resolved_unmatched_id", UUID.class));
                 },
                 arg);
         return found.stream().findFirst();

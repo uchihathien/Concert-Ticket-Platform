@@ -62,6 +62,8 @@ nexaticket:
       inventory-url: ${INVENTORY_URL:http://localhost:8092}
       catalog-url: ${CATALOG_URL:http://localhost:8091}
       payment-url: ${PAYMENT_URL:http://localhost:8095}
+      ticketing-url: ${TICKETING_URL:http://localhost:8097}
+      ai-chatbox-url: ${AI_CHATBOX_URL:http://localhost:8101}
     workers:
       enabled: true
       expire-interval: 15s

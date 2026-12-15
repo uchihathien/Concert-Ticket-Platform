@@ -20,12 +20,33 @@ public enum EmailTemplate {
     ORDER_PAID("Đơn hàng %s đã thanh toán thành công"),
     ORDER_EXPIRED("Đơn hàng %s đã hết hạn thanh toán"),
     TICKETS_ISSUED("Vé của bạn cho %s đã sẵn sàng"),
-    TICKET_CHECKED_IN("Vé của bạn đã check-in tại %s");
+    TICKET_CHECKED_IN("Vé của bạn đã check-in tại %s"),
+    /** Yêu cầu hoàn tiền được chấp nhận (hoặc admin chủ động hoàn); vé của đơn đã bị thu hồi. */
+    ORDER_REFUNDED("Đơn hàng %s đã được hoàn tiền"),
+    /** Yêu cầu hoàn tiền bị từ chối; {@code detail} là lý do admin ghi, có thể trống. */
+    REFUND_REJECTED("Yêu cầu hoàn tiền cho đơn hàng %s chưa được chấp nhận");
 
     private final String subjectPattern;
 
     EmailTemplate(String subjectPattern) {
         this.subjectPattern = subjectPattern;
+    }
+
+    /** " với số tiền X đ" khi payload có số tiền (detail), rỗng nếu không. */
+    private static String amountClause(Map<String, Object> payload) {
+        Object detail = payload.get("detail");
+        return detail == null || detail.toString().isBlank() ? "" : " với số tiền " + sanitize(detail);
+    }
+
+    /** "\n\nLý do: …" khi admin ghi lý do, rỗng nếu không. */
+    private static String reasonClause(Map<String, Object> payload) {
+        Object detail = payload.get("detail");
+        return detail == null || detail.toString().isBlank() ? "" : "\n\nLý do: " + sanitize(detail);
+    }
+
+    /** Lý do do admin gõ tay: bỏ ký tự điều khiển (trừ xuống dòng) để không chèn gì lạ vào thân thư. */
+    private static String sanitize(Object value) {
+        return value.toString().replaceAll("[\\p{Cntrl}&&[^\\n]]+", " ").strip();
     }
 
     public String subject(Map<String, Object> payload) {
@@ -84,6 +105,21 @@ public enum EmailTemplate {
                     Nếu không phải bạn vừa vào cửa, hãy báo ngay cho ban tổ chức tại quầy hỗ trợ.
                     """
                     .formatted(payload.getOrDefault("headline", ""));
+            case ORDER_REFUNDED -> """
+                    Đơn hàng %s đã được hoàn tiền%s.
+
+                    Vé của đơn này không còn hiệu lực. Tiền được chuyển về tài khoản ngân hàng bạn đã dùng để
+                    thanh toán; thời gian nhận tiền phụ thuộc ngân hàng, thường trong vài ngày làm việc.
+                    Bạn có thể xem tiến độ trong mục "Đơn hàng của tôi" trên ứng dụng.
+                    """
+                    .formatted(payload.getOrDefault("headline", ""), amountClause(payload));
+            case REFUND_REJECTED -> """
+                    Yêu cầu hoàn tiền cho đơn hàng %s chưa được chấp nhận.%s
+
+                    Đơn hàng và vé của bạn không thay đổi. Nếu cần hỗ trợ thêm, hãy liên hệ bộ phận hỗ trợ
+                    NexaTicket.
+                    """
+                    .formatted(payload.getOrDefault("headline", ""), reasonClause(payload));
         };
     }
 }

@@ -5,8 +5,10 @@ import com.nexaticket.inventory.application.command.PlaceHoldHandler;
 import com.nexaticket.inventory.application.command.ReleaseHoldHandler;
 import com.nexaticket.platform.security.tenant.TenantContext;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Positive;
+import jakarta.validation.constraints.Size;
 import java.time.Instant;
 import java.util.List;
 import java.util.UUID;
@@ -44,7 +46,9 @@ public class HoldController {
      * @param standing số lượng vé đứng theo zone
      */
     public record PlaceHoldRequest(
-            List<UUID> seatIds, List<@Valid ZoneLine> seatedZones, List<@Valid ZoneLine> standing) {
+            @Size(max = PlaceHoldHandler.MAX_LINE_QUANTITY) List<UUID> seatIds,
+            @Size(max = PlaceHoldHandler.MAX_LINES) List<@Valid ZoneLine> seatedZones,
+            @Size(max = PlaceHoldHandler.MAX_LINES) List<@Valid ZoneLine> standing) {
 
         /**
          * Một dòng "khu này, ngần này vé".
@@ -56,7 +60,8 @@ public class HoldController {
          * Gộp làm một danh sách thì server phải tự tra loại của từng khu, tức thêm một câu truy
          * vấn trên đúng đường nóng nhất của hệ thống.
          */
-        public record ZoneLine(@NotBlank String zoneCode, @Positive int quantity) {}
+        public record ZoneLine(
+                @NotBlank String zoneCode, @Positive @Max(PlaceHoldHandler.MAX_LINE_QUANTITY) int quantity) {}
 
         List<PlaceHoldHandler.Command.ZoneLine> seatedZoneLines() {
             return seatedZones == null

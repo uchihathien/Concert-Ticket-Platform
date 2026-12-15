@@ -63,6 +63,12 @@ class InternalOrderControllerTest {
     private ConfirmPaymentHandler confirmPayment;
 
     @MockitoBean
+    private com.nexaticket.ordering.application.command.FlagOrderForReviewHandler flagForReview;
+
+    @MockitoBean
+    private com.nexaticket.ordering.application.command.ResolveSuspenseHandler resolveSuspense;
+
+    @MockitoBean
     private JwtDecoder jwtDecoder;
 
     private static MockHttpServletRequestBuilder internal(MockHttpServletRequestBuilder request) {
@@ -144,6 +150,156 @@ class InternalOrderControllerTest {
                     .andExpect(jsonPath("$.code").value("INTERNAL_ERROR"))
                     .andExpect(jsonPath("$.detail")
                             .value(org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("postgresql"))));
+        }
+    }
+
+    @Nested
+    @DisplayName("POST /internal/orders/{id}/confirm-resolved và refund-resolved (giải quyết tiền treo)")
+    class ResolveSuspense {
+
+        private static final com.nexaticket.ordering.application.command.RefundTransactions.SuspenseOutcome APPLIED =
+                com.nexaticket.ordering.application.command.RefundTransactions.SuspenseOutcome.APPLIED;
+
+        @Test
+        @DisplayName(
+                "confirm-resolved, token đúng: 200 kèm outcome, số tiền và id khoản treo chuyển nguyên cho handler")
+        void xac_nhan_da_thu() throws Exception {
+            UUID orderId = UUID.randomUUID();
+            UUID unmatched = UUID.randomUUID();
+            when(resolveSuspense.confirmPaid(orderId, unmatched, 1_000_000L)).thenReturn(APPLIED);
+
+            mvc.perform(internal(post("/internal/orders/{id}/confirm-resolved", orderId))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"unmatchedPaymentId\":\"" + unmatched + "\",\"amountVnd\":1000000}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.outcome").value("APPLIED"));
+
+            verify(resolveSuspense).confirmPaid(orderId, unmatched, 1_000_000L);
+        }
+
+        @Test
+        @DisplayName("refund-resolved, token đúng: 200 kèm outcome")
+        void hoan_tien_treo() throws Exception {
+            UUID orderId = UUID.randomUUID();
+            UUID unmatched = UUID.randomUUID();
+            when(resolveSuspense.refundSuspense(orderId, unmatched, "khách chuyển nhầm"))
+                    .thenReturn(APPLIED);
+
+            mvc.perform(internal(post("/internal/orders/{id}/refund-resolved", orderId))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"unmatchedPaymentId\":\"" + unmatched + "\",\"reason\":\"khách chuyển nhầm\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.outcome").value("APPLIED"));
+        }
+
+        @Test
+        @DisplayName("Handler từ chối vì tiền không khớp: 409 và mã SUSPENSE_MISMATCH đi tới payment-service")
+        void tien_khong_khop() throws Exception {
+            UUID orderId = UUID.randomUUID();
+            UUID unmatched = UUID.randomUUID();
+            when(resolveSuspense.confirmPaid(orderId, unmatched, 1L))
+                    .thenThrow(new ApiException(OrderingErrorCode.SUSPENSE_MISMATCH, "Số tiền không khớp"));
+
+            mvc.perform(internal(post("/internal/orders/{id}/confirm-resolved", orderId))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"unmatchedPaymentId\":\"" + unmatched + "\",\"amountVnd\":1}"))
+                    .andExpect(status().isConflict())
+                    .andExpect(jsonPath("$.code").value("SUSPENSE_MISMATCH"));
+        }
+
+        @Test
+        @DisplayName("Số tiền không dương: 400, handler không chạy")
+        void so_tien_khong_duong() throws Exception {
+            mvc.perform(internal(post("/internal/orders/{id}/confirm-resolved", UUID.randomUUID()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"unmatchedPaymentId\":\"" + UUID.randomUUID() + "\",\"amountVnd\":0}"))
+                    .andExpect(status().isBadRequest());
+
+            verifyNoInteractions(resolveSuspense);
+        }
+
+        @Test
+        @DisplayName(
+                "Thiếu token: 404 cho cả hai đường, handler không chạy — không ai ngoài payment-service chốt được tiền")
+        void thieu_token() throws Exception {
+            for (String path : new String[] {"confirm-resolved", "refund-resolved"}) {
+                mvc.perform(post("/internal/orders/{id}/" + path, UUID.randomUUID())
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"unmatchedPaymentId\":\"" + UUID.randomUUID() + "\",\"amountVnd\":1}"))
+                        .andExpect(status().isNotFound());
+            }
+
+            verifyNoInteractions(resolveSuspense);
+        }
+    }
+
+    @Nested
+    @DisplayName("POST /internal/orders/{id}/flag-review")
+    class FlagReview {
+
+        @Test
+        @DisplayName("Token đúng: 200 kèm outcome, lý do được chuyển nguyên văn cho handler")
+        void tra_ve_outcome() throws Exception {
+            UUID orderId = UUID.randomUUID();
+            when(flagForReview.handle(orderId, "Chuyển thiếu"))
+                    .thenReturn(com.nexaticket.ordering.application.command.FlagOrderForReviewHandler.Outcome.FLAGGED);
+
+            mvc.perform(internal(post("/internal/orders/{id}/flag-review", orderId))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"reason\":\"Chuyển thiếu\"}"))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.outcome").value("FLAGGED"));
+
+            verify(flagForReview).handle(orderId, "Chuyển thiếu");
+        }
+
+        @Test
+        @DisplayName("Thiếu token: 404, handler không chạy — không ai ngoài payment-service đánh dấu được đơn")
+        void thieu_token() throws Exception {
+            mvc.perform(post("/internal/orders/{id}/flag-review", UUID.randomUUID())
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"reason\":\"x\"}"))
+                    .andExpect(status().isNotFound());
+
+            verifyNoInteractions(flagForReview);
+        }
+
+        @Test
+        @DisplayName("JWT người dùng hợp lệ KHÔNG thay được token nội bộ: vẫn 404")
+        void jwt_khong_thay_token() throws Exception {
+            mvc.perform(post("/internal/orders/{id}/flag-review", UUID.randomUUID())
+                            .with(bearer(identities.customer()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"reason\":\"x\"}"))
+                    .andExpect(status().isNotFound());
+
+            verifyNoInteractions(flagForReview);
+        }
+
+        @Test
+        @DisplayName("Đơn không tồn tại: 404 ORDER_NOT_FOUND")
+        void don_khong_ton_tai() throws Exception {
+            UUID orderId = UUID.randomUUID();
+            when(flagForReview.handle(orderId, "x"))
+                    .thenThrow(new ApiException(OrderingErrorCode.ORDER_NOT_FOUND, "Order not found"));
+
+            mvc.perform(internal(post("/internal/orders/{id}/flag-review", orderId))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"reason\":\"x\"}"))
+                    .andExpect(status().isNotFound())
+                    .andExpect(jsonPath("$.code").value("ORDER_NOT_FOUND"));
+        }
+
+        @Test
+        @DisplayName("Lý do dài hơn 1.000 ký tự: 400 VALIDATION_FAILED, handler không chạy")
+        void ly_do_qua_dai() throws Exception {
+            mvc.perform(internal(post("/internal/orders/{id}/flag-review", UUID.randomUUID()))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"reason\":\"" + "x".repeat(1_001) + "\"}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"));
+
+            verifyNoInteractions(flagForReview);
         }
     }
 

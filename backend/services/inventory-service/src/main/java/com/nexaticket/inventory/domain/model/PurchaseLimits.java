@@ -38,8 +38,13 @@ public record PurchaseLimits(
      * liên tiếp. Nó chỉ chặn một request bất thường. Công cụ chống gom vé thật sự là
      * {@link #checkCustomerTotal} (ADR-1014).
      */
-    public Optional<LimitViolation> checkHoldSize(int seatedCount, int standingCount) {
-        if (seatedCount + standingCount == 0) {
+    public Optional<LimitViolation> checkHoldSize(long seatedCount, long standingCount) {
+        // `long` và so từng loại với trần TRƯỚC khi cộng: hai số int cùng gần MAX_VALUE cộng lại
+        // quay vòng về âm hoặc 1, và một request khổng lồ trông như "1 vé" thì qua phép kiểm này.
+        if (seatedCount < 0 || standingCount < 0) {
+            throw new IllegalArgumentException("Số lượng không được âm: " + seatedCount + ", " + standingCount);
+        }
+        if (seatedCount == 0 && standingCount == 0) {
             return Optional.of(LimitViolation.EMPTY_REQUEST);
         }
         if (seatedCount > maxSeatedPerHold) {
@@ -48,7 +53,7 @@ public record PurchaseLimits(
         if (standingCount > maxStandingPerHold) {
             return Optional.of(LimitViolation.TOO_MANY_STANDING);
         }
-        if (seatedCount + standingCount > maxUnitsPerHold) {
+        if (Math.addExact(seatedCount, standingCount) > maxUnitsPerHold) {
             return Optional.of(LimitViolation.TOO_MANY_UNITS);
         }
         return Optional.empty();
@@ -60,8 +65,8 @@ public record PurchaseLimits(
      * @param alreadyHeld số chỗ người này đang giữ / đã đặt / đã mua ở suất diễn này
      * @param requested số chỗ đang xin thêm
      */
-    public Optional<LimitViolation> checkCustomerTotal(int alreadyHeld, int requested) {
-        return alreadyHeld + requested > maxTicketsPerCustomer
+    public Optional<LimitViolation> checkCustomerTotal(int alreadyHeld, long requested) {
+        return Math.addExact((long) alreadyHeld, requested) > maxTicketsPerCustomer
                 ? Optional.of(LimitViolation.CUSTOMER_TOTAL_EXCEEDED)
                 : Optional.empty();
     }

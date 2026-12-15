@@ -42,6 +42,7 @@ import org.springframework.transaction.support.TransactionSynchronizationManager
 class ReserveSeatsHandlerTest {
 
     private static final Instant NOW = Instant.parse("2026-10-22T10:00:00Z");
+    private static final Duration TTL = Duration.ofMinutes(30);
     private static final UUID SESSION = UUID.fromString("00000000-0000-4000-a000-0000000000a1");
     private static final UUID EVENT = UUID.fromString("00000000-0000-4000-a000-0000000000e1");
     private static final UUID ORG = UUID.fromString("00000000-0000-4000-a000-0000000000f1");
@@ -59,7 +60,17 @@ class ReserveSeatsHandlerTest {
     private final AvailabilityGate gate = mock(AvailabilityGate.class);
 
     private final ReserveSeatsHandler handler =
-            new ReserveSeatsHandler(holds, seats, sessions, gate, Clock.fixed(NOW, ZoneOffset.UTC));
+            new ReserveSeatsHandler(holds, seats, sessions, gate, Clock.fixed(NOW, ZoneOffset.UTC), TTL);
+
+    @Test
+    @DisplayName("G2: hạn đặt chỗ ngắn hơn cửa sổ thanh toán 15 phút bị từ chối ngay lúc khởi tạo")
+    void han_qua_ngan_bi_tu_choi() {
+        // Hạn ngắn hơn cửa sổ thanh toán sẽ nhả ghế của một đơn còn đang chờ trả tiền — bán trùng.
+        assertThatThrownBy(() -> new ReserveSeatsHandler(
+                        holds, seats, sessions, gate, Clock.fixed(NOW, ZoneOffset.UTC), Duration.ofMinutes(10)))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageContaining("reservation-ttl");
+    }
 
     @BeforeEach
     void setUp() {
@@ -104,7 +115,8 @@ class ReserveSeatsHandlerTest {
             InOrder order = inOrder(holds, seats);
             order.verify(holds).updateStatus(HOLD, HoldStatus.CONVERTED, NOW);
             order.verify(seats).reserve(List.of(SEAT_1, SEAT_2));
-            order.verify(holds).createReservation(ORDER, HOLD, SESSION);
+            // G2: đặt chỗ nào cũng mang hạn — không còn đường nào tạo ra RESERVED "vĩnh viễn".
+            order.verify(holds).createReservation(ORDER, HOLD, SESSION, NOW.plus(TTL));
             assertThat(result.orderId()).isEqualTo(ORDER);
             assertThat(result.eventSessionId()).isEqualTo(SESSION);
             assertThat(result.eventId()).isEqualTo(EVENT);
@@ -150,7 +162,7 @@ class ReserveSeatsHandlerTest {
                     .containsExactly(1_500_000L, 800_000L);
             verify(holds, never()).updateStatus(any(), any(), any());
             verify(seats, never()).reserve(anyList());
-            verify(holds, never()).createReservation(any(), any(), any());
+            verify(holds, never()).createReservation(any(), any(), any(), any());
             verifyNoInteractions(gate);
         }
     }
@@ -204,7 +216,7 @@ class ReserveSeatsHandlerTest {
 
             assertRejected(InventoryErrorCode.HOLD_EXPIRED, USER);
             verifyNoInteractions(seats);
-            verify(holds, never()).createReservation(any(), any(), any());
+            verify(holds, never()).createReservation(any(), any(), any(), any());
         }
 
         @Test
@@ -214,7 +226,7 @@ class ReserveSeatsHandlerTest {
             when(seats.reserve(List.of(SEAT_1, SEAT_2))).thenReturn(1);
 
             assertRejected(InventoryErrorCode.SEAT_UNAVAILABLE, USER);
-            verify(holds, never()).createReservation(any(), any(), any());
+            verify(holds, never()).createReservation(any(), any(), any(), any());
             assertThat(TransactionSynchronizationManager.getSynchronizations()).isEmpty();
         }
 

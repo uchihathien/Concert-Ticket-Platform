@@ -13,11 +13,16 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
 import java.util.UUID;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Repository;
 
 @Repository
 public class JdbcTicketRepository implements TicketRepository {
+
+    private static final Logger log = LoggerFactory.getLogger(JdbcTicketRepository.class);
 
     private static final String COLUMNS =
             """
@@ -39,7 +44,26 @@ public class JdbcTicketRepository implements TicketRepository {
         }
         // ON CONFLICT DO NOTHING trên order_item_id — chốt chặn cuối cùng chống phát hành trùng.
         // Bỏ qua chứ không ném: "vé này đã có" là kết quả ĐÚNG của một lần consumer chạy lại.
-        int[] affected = jdbc.batchUpdate(
+        //
+        // KHÁC với trường hợp trên: uq_ticket_active_seat (V0107) cố ý KHÔNG nằm trong ON CONFLICT.
+        // Hai dòng đơn khác nhau cùng một ghế không phải lần chạy lại vô hại — đó là một ghế bán
+        // hai lần — nên vi phạm phải ném ra, rollback cả đơn và để message vào DLQ cho người xử lý.
+        // Nuốt lỗi này là để một khách đã trả tiền không có vé mà không ai hay.
+        int[] affected;
+        try {
+            affected = insertBatch(tickets);
+        } catch (DuplicateKeyException e) {
+            log.error(
+                    "GHẾ BÁN HAI LẦN: đơn {} có ghế đã mang vé hiệu lực của đơn khác — không phát vé, cần đối soát",
+                    tickets.get(0).orderId(),
+                    e);
+            throw e;
+        }
+        return Arrays.stream(affected).sum();
+    }
+
+    private int[] insertBatch(List<Ticket> tickets) {
+        return jdbc.batchUpdate(
                 """
                 INSERT INTO tickets (id, order_id, order_item_id, event_session_id, organization_id, user_id,
                                      session_seat_id, seat_code, zone_code, admission_type, seat_label,
@@ -64,7 +88,6 @@ public class JdbcTicketRepository implements TicketRepository {
                             t.holderName()
                         })
                         .toList());
-        return Arrays.stream(affected).sum();
     }
 
     @Override
@@ -187,6 +210,19 @@ public class JdbcTicketRepository implements TicketRepository {
                 """,
                 Timestamp.from(at),
                 reason,
+                orderId);
+    }
+
+    @Override
+    public OrderTicketCounts countByOrder(UUID orderId) {
+        return jdbc.queryForObject(
+                """
+                SELECT count(*) FILTER (WHERE status = 'VALID')      AS valid,
+                       count(*) FILTER (WHERE status = 'CHECKED_IN') AS checked_in,
+                       count(*) FILTER (WHERE status = 'REVOKED')    AS revoked
+                  FROM tickets WHERE order_id = ?
+                """,
+                (rs, i) -> new OrderTicketCounts(rs.getInt("valid"), rs.getInt("checked_in"), rs.getInt("revoked")),
                 orderId);
     }
 

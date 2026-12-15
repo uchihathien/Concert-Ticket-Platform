@@ -107,6 +107,7 @@ class CatalogReadModelsTest {
         void hoa_hong_tu_server() {
             UUID session = UUID.randomUUID();
             when(queries.sessionExists(session)).thenReturn(true);
+            when(queries.sessionOnSale(session)).thenReturn(true);
 
             PricingQuery.Pricing result = pricing().resolve(session, null, 1_000_000);
 
@@ -120,6 +121,7 @@ class CatalogReadModelsTest {
         void ma_rong(String code) {
             UUID session = UUID.randomUUID();
             when(queries.sessionExists(session)).thenReturn(true);
+            when(queries.sessionOnSale(session)).thenReturn(true);
 
             assertThat(pricing().resolve(session, code, 0).discountVnd()).isZero();
         }
@@ -128,6 +130,8 @@ class CatalogReadModelsTest {
         @DisplayName("mã không tồn tại trong tổ chức của suất: 422 PROMOTION_INVALID, không âm thầm bỏ qua")
         void ma_khong_ton_tai() {
             UUID session = UUID.randomUUID();
+            when(queries.sessionExists(session)).thenReturn(true);
+            when(queries.sessionOnSale(session)).thenReturn(true);
             UUID org = UUID.randomUUID();
             when(promotions.ownerOfSession(session))
                     .thenReturn(java.util.Optional.of(new PromotionLookup.SessionOwner(UUID.randomUUID(), org)));
@@ -142,6 +146,8 @@ class CatalogReadModelsTest {
         @DisplayName("mã hợp lệ: trả số tiền giảm cùng id và giới hạn lượt cho Ordering")
         void ma_hop_le() {
             UUID session = UUID.randomUUID();
+            when(queries.sessionExists(session)).thenReturn(true);
+            when(queries.sessionOnSale(session)).thenReturn(true);
             UUID org = UUID.randomUUID();
             UUID event = UUID.randomUUID();
             Promotion promo = Promotion.create(
@@ -175,6 +181,8 @@ class CatalogReadModelsTest {
         @DisplayName("mã không thoả điều kiện: 422 kèm lý do tiếng Việt")
         void ma_het_han() {
             UUID session = UUID.randomUUID();
+            when(queries.sessionExists(session)).thenReturn(true);
+            when(queries.sessionOnSale(session)).thenReturn(true);
             UUID org = UUID.randomUUID();
             Promotion promo = Promotion.create(
                     org,
@@ -202,6 +210,35 @@ class CatalogReadModelsTest {
                         assertThat(e.errorCode()).isEqualTo(CatalogErrorCode.PROMOTION_INVALID);
                         assertThat(e.getMessage()).contains("hết hạn");
                     });
+        }
+
+        @Test
+        @DisplayName("sự kiện đã rút xuống hoặc đã huỷ: 409 EVENT_NOT_ON_SALE, không báo giá cho đơn mới")
+        void su_kien_khong_con_ban() {
+            // Đây là chốt đồng bộ: ordering hỏi giá TRƯỚC khi ghi đơn, nên từ chối ở đây là không
+            // có đơn mới nào cho một sự kiện đã huỷ — kể cả khi Inventory chưa kịp nhận tin.
+            UUID session = UUID.randomUUID();
+            when(queries.sessionExists(session)).thenReturn(true);
+            when(queries.sessionOnSale(session)).thenReturn(false);
+
+            assertThatThrownBy(() -> pricing().resolve(session, null, 1_000_000))
+                    .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.errorCode())
+                            .isEqualTo(CatalogErrorCode.EVENT_NOT_ON_SALE));
+        }
+
+        @Test
+        @DisplayName("có mã khuyến mãi nhưng sự kiện đã huỷ: vẫn 409 EVENT_NOT_ON_SALE, không đi tra mã")
+        void co_ma_nhung_su_kien_khong_con_ban() {
+            // Nhánh có mã tra suất qua PromotionLookup chứ không qua `queries`. Chốt dừng bán phải
+            // đứng TRƯỚC nhánh đó, không thì nhập một mã bất kỳ là mua được vé của sự kiện đã huỷ.
+            UUID session = UUID.randomUUID();
+            when(queries.sessionExists(session)).thenReturn(true);
+            when(queries.sessionOnSale(session)).thenReturn(false);
+
+            assertThatThrownBy(() -> pricing().resolve(session, "GIAM10", 1_000_000))
+                    .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.errorCode())
+                            .isEqualTo(CatalogErrorCode.EVENT_NOT_ON_SALE));
+            org.mockito.Mockito.verifyNoInteractions(promotions);
         }
 
         @Test

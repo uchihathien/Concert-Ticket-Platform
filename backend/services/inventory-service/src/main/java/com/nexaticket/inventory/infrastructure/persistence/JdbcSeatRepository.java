@@ -155,6 +155,20 @@ public class JdbcSeatRepository implements SeatRepository {
     }
 
     @Override
+    public int reclaim(List<UUID> seatIds, UUID userId) {
+        if (seatIds.isEmpty()) {
+            return 0;
+        }
+        // holder_user_id phải được đặt cùng lúc với status: ck_holder_matches_status từ chối SOLD không có holder.
+        return jdbc.update(
+                "UPDATE session_seats SET status = 'SOLD', holder_user_id = ? WHERE id = ANY(?) AND status = 'AVAILABLE'",
+                ps -> {
+                    ps.setObject(1, userId);
+                    ps.setArray(2, UuidArrays.of(ps, seatIds));
+                });
+    }
+
+    @Override
     public int release(List<UUID> seatIds) {
         // holder_user_id = NULL là phần quan trọng: quên nó thì khách bị khoá oan hạn mức
         // cho suất đó (ADR-1014). CHECK ck_holder_matches_status trong database chặn việc quên.

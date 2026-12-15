@@ -10,9 +10,11 @@ import com.nexaticket.inventory.domain.port.SeatRepository;
 import com.nexaticket.inventory.domain.port.SessionInventoryRepository;
 import com.nexaticket.platform.web.error.ApiException;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.support.TransactionSynchronization;
@@ -37,19 +39,37 @@ public class ReserveSeatsHandler {
     private final SessionInventoryRepository sessions;
     private final AvailabilityGate gate;
     private final Clock clock;
+    private final Duration reservationTtl;
 
+    /**
+     * @param reservationTtl hạn của một đặt chỗ (G2). Phải dài hơn cửa sổ thanh toán của Ordering
+     *     (15 phút) — nếu không, hạn này nhả ghế của một đơn còn đang chờ trả tiền. Mặc định 30 phút.
+     */
     public ReserveSeatsHandler(
             SeatHoldRepository holds,
             SeatRepository seats,
             SessionInventoryRepository sessions,
             AvailabilityGate gate,
-            Clock clock) {
+            Clock clock,
+            @Value("${nexaticket.inventory.reservation-ttl:PT30M}") Duration reservationTtl) {
+        if (reservationTtl.compareTo(MIN_RESERVATION_TTL) < 0) {
+            throw new IllegalArgumentException("nexaticket.inventory.reservation-ttl ("
+                    + reservationTtl
+                    + ") phải từ "
+                    + MIN_RESERVATION_TTL
+                    + " trở lên: ngắn hơn cửa sổ thanh toán 15 phút của Ordering thì ghế của đơn còn"
+                    + " đang chờ trả tiền sẽ bị nhả");
+        }
         this.holds = holds;
         this.seats = seats;
         this.sessions = sessions;
         this.gate = gate;
         this.clock = clock;
+        this.reservationTtl = reservationTtl;
     }
+
+    /** Cửa sổ thanh toán của Ordering là 15 phút; hạn đặt chỗ phải vượt qua nó có dư. */
+    static final Duration MIN_RESERVATION_TTL = Duration.ofMinutes(20);
 
     public record Command(UUID orderId, UUID holdId, UUID userId) {}
 
@@ -107,7 +127,8 @@ public class ReserveSeatsHandler {
         if (reserved != hold.size()) {
             throw new ApiException(InventoryErrorCode.SEAT_UNAVAILABLE, "Seats are no longer in HELD state");
         }
-        holds.createReservation(cmd.orderId(), hold.id(), hold.eventSessionId());
+        holds.createReservation(
+                cmd.orderId(), hold.id(), hold.eventSessionId(), clock.instant().plus(reservationTtl));
 
         // Chỗ đã sang RESERVED trong database, khoá Redis hết giá trị (ADR-0015).
         UUID sessionId = hold.eventSessionId();

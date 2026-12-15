@@ -1,0 +1,4 @@
+# Chuỗi giả trong test ProductionHardeningTest (không phải khoá thật) — gitleaks quét từng commit của PR
+498e23f9190ff55349492e8f37934d6dbeb691a2:backend/platform/starter-web/src/test/java/com/nexaticket/platform/web/ProductionHardeningTest.java:generic-api-key:175
+498e23f9190ff55349492e8f37934d6dbeb691a2:backend/platform/starter-web/src/test/java/com/nexaticket/platform/web/ProductionHardeningTest.java:generic-api-key:249
+498e23f9190ff55349492e8f37934d6dbeb691a2:backend/platform/starter-web/src/test/java/com/nexaticket/platform/web/ProductionHardeningTest.java:generic-api-key:300

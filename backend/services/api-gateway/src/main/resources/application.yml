@@ -137,6 +137,18 @@ spring:
               uri: ${PAYOUT_URL:http://localhost:8096}
               predicates:
                 - Path=/v1/platform/payouts/**
+            # Hoàn tiền phía quản trị của ordering: hoàn chủ động và duyệt/từ chối yêu cầu của khách. Yêu cầu hoàn
+            # của KHÁCH (`/v1/orders/*/refund-requests`) đã nằm trong `/v1/orders/**` của route ordering.
+            # Không có route này thì admin gọi /v1/platform/refund-requests nhận 404 của chính gateway.
+            - id: ordering-platform
+              uri: ${ORDERING_URL:http://localhost:8093}
+              predicates:
+                - Path=/v1/platform/orders/**,/v1/platform/refund-requests/**
+            # Tiền treo và lệnh chuyển khoản hoàn của payment-service (PlatformPaymentController).
+            - id: payment-platform
+              uri: ${PAYMENT_URL:http://localhost:8095}
+              predicates:
+                - Path=/v1/platform/payments/**,/v1/platform/refund-transfers/**
             # Webhook payOS. Đây là đường DUY NHẤT từ internet vào payment-service, và không có nó
             # thì mọi khoản tiền phải xác nhận tay bằng lệnh reconcile.
             #

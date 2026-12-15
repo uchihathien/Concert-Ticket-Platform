@@ -200,6 +200,59 @@ class HoldControllerTest extends WebSliceTestBase {
         }
 
         @Test
+        @DisplayName("Số lượng vượt trần cứng 1000 (kể cả Integer.MAX_VALUE): 400 chỉ đúng trường, handler không chạy")
+        void so_luong_vuot_tran_cung() throws Exception {
+            String token = customerToken(USER);
+
+            for (String quantity : List.of("1001", String.valueOf(Integer.MAX_VALUE))) {
+                mvc.perform(post("/v1/sessions/{id}/holds", SESSION)
+                                .header("Idempotency-Key", KEY + quantity)
+                                .header(HttpHeaders.AUTHORIZATION, bearer(token))
+                                .contentType(MediaType.APPLICATION_JSON)
+                                .content("{\"standing\": [{\"zoneCode\": \"GA\", \"quantity\": %s}]}"
+                                        .formatted(quantity)))
+                        .andExpect(status().isBadRequest())
+                        .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                        .andExpect(jsonPath("$.meta.fields['standing[0].quantity']")
+                                .exists());
+            }
+            verifyNoInteractions(placeHold);
+        }
+
+        @Test
+        @DisplayName("Đúng trần cứng 1000 vẫn qua cửa; việc từ chối theo trần của suất là của handler")
+        void dung_tran_cung_van_qua() throws Exception {
+            String token = customerToken(USER);
+            when(placeHold.handle(any())).thenReturn(new PlaceHoldHandler.Result(HOLD, EXPIRES, List.of(SEAT_1), 1L));
+
+            mvc.perform(post("/v1/sessions/{id}/holds", SESSION)
+                            .header("Idempotency-Key", KEY)
+                            .header(HttpHeaders.AUTHORIZATION, bearer(token))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"seatedZones\": [{\"zoneCode\": \"A\", \"quantity\": 1000}]}"))
+                    .andExpect(status().isCreated());
+        }
+
+        @Test
+        @DisplayName("Quá nhiều dòng khu (101): 400 — chặn request nhồi hàng nghìn dòng để làm nghẽn handler")
+        void qua_nhieu_dong() throws Exception {
+            String token = customerToken(USER);
+            String lines = java.util.stream.IntStream.rangeClosed(1, 101)
+                    .mapToObj(i -> "{\"zoneCode\": \"Z%d\", \"quantity\": 1}".formatted(i))
+                    .collect(java.util.stream.Collectors.joining(","));
+
+            mvc.perform(post("/v1/sessions/{id}/holds", SESSION)
+                            .header("Idempotency-Key", KEY)
+                            .header(HttpHeaders.AUTHORIZATION, bearer(token))
+                            .contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"standing\": [" + lines + "]}"))
+                    .andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.code").value("VALIDATION_FAILED"))
+                    .andExpect(jsonPath("$.meta.fields.standing").exists());
+            verifyNoInteractions(placeHold);
+        }
+
+        @Test
         @DisplayName("Mã khu trắng: 400 chỉ ra trường zoneCode")
         void ma_khu_trang() throws Exception {
             String token = customerToken(USER);

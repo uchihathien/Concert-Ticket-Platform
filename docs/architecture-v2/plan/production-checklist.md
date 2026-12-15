@@ -181,10 +181,14 @@ lượt gọi mô hình, nên nó cần một mục riêng chứ không nằm ch
 
 ## 7. Sao lưu và phục hồi
 
-- [ ] `deploy/scripts/backup-databases.sh` chạy theo lịch (cron hoặc systemd timer).
+- [ ] `deploy/scripts/backup-databases.sh` chạy theo lịch: `deploy/systemd/nexaticket-backup.timer`,
+      bật bằng `deploy/scripts/install-backup-timer.sh` (một lần, trên máy chủ). Kiểm bằng
+      `systemctl list-timers nexaticket-backup.timer` và `journalctl -u nexaticket-backup -e`.
 - [ ] **Đã thử phục hồi ít nhất một lần**, vào một database rỗng, và đối chiếu số bản ghi.
       Một bản sao lưu chưa từng được phục hồi không phải là bản sao lưu — nó là một file.
 - [ ] Bản sao lưu nằm **ngoài** máy chủ đang chạy. Cùng đĩa với database nghĩa là cùng chết.
+      Đặt `BACKUP_S3_URI` trong `deploy/compose/.env` và cấp cho role của máy chủ quyền
+      `s3:PutObject` vào tiền tố đó; chưa đặt thì script nhắc ở mỗi lần chạy.
 - [ ] `ledger_db` giữ lâu hơn phần còn lại: đó là sổ cái tiền, và nghĩa vụ đối soát kéo dài hơn
       nhiều so với nhu cầu vận hành (`custodial-funds.md`).
 

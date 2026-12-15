@@ -223,8 +223,19 @@ class EventLifecycleHandlersTest {
             assertThat(draft.status()).isEqualTo(EventStatus.PUBLISHED);
             assertThat(draft.publishedAt()).isEqualTo(NOW);
             verify(events).update(draft);
-            verify(outbox).append(eq("nexaticket.catalog"), eq("EventSession"), eq(s1), eq("session.published"), any());
+            ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
+            verify(outbox)
+                    .append(
+                            eq("nexaticket.catalog"),
+                            eq("EventSession"),
+                            eq(s1),
+                            eq("session.published"),
+                            payload.capture());
             verify(outbox).append(eq("nexaticket.catalog"), eq("EventSession"), eq(s2), eq("session.published"), any());
+            // Mốc publish đi kèm message: Inventory so nó với mốc dừng bán để biết cái nào mới hơn,
+            // nên rút xuống rồi bán lại không phụ thuộc thứ tự hai message tới nơi.
+            assertThat(((SessionPublishedPayload) payload.getValue()).publishedAt())
+                    .isEqualTo(NOW.toString());
         }
 
         @Test
@@ -343,6 +354,106 @@ class EventLifecycleHandlersTest {
     @DisplayName("Rút xuống, huỷ, xoá")
     class RutHuyXoa {
 
+        private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
+
+        private UnpublishEventHandler unpublishHandler() {
+            return new UnpublishEventHandler(events, outbox, access, clock);
+        }
+
+        private CancelEventHandler cancelHandler() {
+            return new CancelEventHandler(events, outbox, access, clock);
+        }
+
+        @Test
+        @DisplayName("rút xuống: mỗi suất một message session.sales_halted, lý do UNPUBLISHED, mốc của đồng hồ")
+        void rut_xuong_phat_dung_ban() {
+            UUID s1 = UUID.randomUUID();
+            UUID s2 = UUID.randomUUID();
+            Event event = event(
+                    venueId,
+                    EventStatus.PUBLISHED,
+                    session(s1, null, ticket(s1, zoneA, 500_000)),
+                    session(s2, null, ticket(s2, zoneA, 300_000)));
+            when(events.findByIdForOrganization(ORG, event.id())).thenReturn(Optional.of(event));
+
+            unpublishHandler().handle(ORG, event.id());
+
+            ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
+            verify(outbox)
+                    .append(
+                            eq("nexaticket.catalog"),
+                            eq("EventSession"),
+                            eq(s1),
+                            eq("session.sales_halted"),
+                            payload.capture());
+            verify(outbox)
+                    .append(eq("nexaticket.catalog"), eq("EventSession"), eq(s2), eq("session.sales_halted"), any());
+            assertThat(payload.getValue())
+                    .isEqualTo(new SessionSalesHaltedPayload(
+                            s1.toString(), event.id().toString(), ORG.toString(), "UNPUBLISHED", NOW.toString()));
+        }
+
+        @Test
+        @DisplayName("rút xuống bị từ chối thì không phát gì sang Inventory")
+        void rut_xuong_bi_tu_choi_khong_phat() {
+            UUID s1 = UUID.randomUUID();
+            Event event = event(venueId, EventStatus.UNPUBLISHED, session(s1, null, ticket(s1, zoneA, 500_000)));
+            when(events.findByIdForOrganization(ORG, event.id())).thenReturn(Optional.of(event));
+
+            assertApiError(() -> unpublishHandler().handle(ORG, event.id()), CatalogErrorCode.EVENT_NOT_PUBLISHED);
+            verifyNoInteractions(outbox);
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @EnumSource(
+                value = EventStatus.class,
+                names = {"PUBLISHED", "UNPUBLISHED"})
+        @DisplayName("huỷ sự kiện đã từng lên bán: mỗi suất một message session.sales_halted, lý do CANCELLED")
+        void huy_phat_dung_ban(EventStatus status) {
+            // Cả UNPUBLISHED cũng phát: sự kiện có thể đã bị rút xuống TRƯỚC khi có message này,
+            // lúc đó Inventory chưa từng được báo dừng, và huỷ là cơ hội cuối để đóng cửa bán.
+            UUID s1 = UUID.randomUUID();
+            Event event = event(venueId, status, session(s1, null, ticket(s1, zoneA, 500_000)));
+            when(events.findByIdForOrganization(ORG, event.id())).thenReturn(Optional.of(event));
+
+            cancelHandler().cancel(ORG, event.id());
+
+            ArgumentCaptor<Object> payload = ArgumentCaptor.forClass(Object.class);
+            verify(outbox)
+                    .append(
+                            eq("nexaticket.catalog"),
+                            eq("EventSession"),
+                            eq(s1),
+                            eq("session.sales_halted"),
+                            payload.capture());
+            assertThat(payload.getValue())
+                    .isEqualTo(new SessionSalesHaltedPayload(
+                            s1.toString(), event.id().toString(), ORG.toString(), "CANCELLED", NOW.toString()));
+        }
+
+        @Test
+        @DisplayName("huỷ bản nháp: chưa từng có tồn kho nên không phát gì")
+        void huy_ban_nhap_khong_phat() {
+            UUID s1 = UUID.randomUUID();
+            Event event = event(venueId, EventStatus.DRAFT, session(s1, null, ticket(s1, zoneA, 500_000)));
+            when(events.findByIdForOrganization(ORG, event.id())).thenReturn(Optional.of(event));
+
+            cancelHandler().cancel(ORG, event.id());
+
+            assertThat(event.status()).isEqualTo(EventStatus.CANCELLED);
+            verifyNoInteractions(outbox);
+        }
+
+        @Test
+        @DisplayName("huỷ lần hai: bị từ chối và không phát thêm message nào")
+        void huy_hai_lan_khong_phat() {
+            Event event = event(venueId, EventStatus.CANCELLED);
+            when(events.findByIdForOrganization(ORG, event.id())).thenReturn(Optional.of(event));
+
+            assertApiError(() -> cancelHandler().cancel(ORG, event.id()), CatalogErrorCode.INVALID_EVENT_STATE);
+            verifyNoInteractions(outbox);
+        }
+
         @ParameterizedTest(name = "{0}")
         @EnumSource(
                 value = EventStatus.class,
@@ -352,9 +463,7 @@ class EventLifecycleHandlersTest {
             Event event = event(venueId, status);
             when(events.findByIdForOrganization(ORG, event.id())).thenReturn(Optional.of(event));
 
-            assertApiError(
-                    () -> new UnpublishEventHandler(events, access).handle(ORG, event.id()),
-                    CatalogErrorCode.EVENT_NOT_PUBLISHED);
+            assertApiError(() -> unpublishHandler().handle(ORG, event.id()), CatalogErrorCode.EVENT_NOT_PUBLISHED);
             verify(events, never()).update(any());
         }
 
@@ -364,7 +473,7 @@ class EventLifecycleHandlersTest {
             Event event = event(venueId, EventStatus.PUBLISHED);
             when(events.findByIdForOrganization(ORG, event.id())).thenReturn(Optional.of(event));
 
-            new UnpublishEventHandler(events, access).handle(ORG, event.id());
+            unpublishHandler().handle(ORG, event.id());
 
             assertThat(event.status()).isEqualTo(EventStatus.UNPUBLISHED);
             verify(events).update(event);
@@ -379,7 +488,7 @@ class EventLifecycleHandlersTest {
             Event event = event(venueId, status);
             when(events.findByIdForOrganization(ORG, event.id())).thenReturn(Optional.of(event));
 
-            new CancelEventHandler(events, access).cancel(ORG, event.id());
+            cancelHandler().cancel(ORG, event.id());
 
             assertThat(event.status()).isEqualTo(EventStatus.CANCELLED);
             verify(events).update(event);
@@ -392,9 +501,7 @@ class EventLifecycleHandlersTest {
             Event event = event(venueId, EventStatus.CANCELLED);
             when(events.findByIdForOrganization(ORG, event.id())).thenReturn(Optional.of(event));
 
-            assertApiError(
-                    () -> new CancelEventHandler(events, access).cancel(ORG, event.id()),
-                    CatalogErrorCode.INVALID_EVENT_STATE);
+            assertApiError(() -> cancelHandler().cancel(ORG, event.id()), CatalogErrorCode.INVALID_EVENT_STATE);
         }
 
         @Test
@@ -403,7 +510,7 @@ class EventLifecycleHandlersTest {
             Event event = event(venueId, EventStatus.DRAFT);
             when(events.findByIdForOrganization(ORG, event.id())).thenReturn(Optional.of(event));
 
-            new CancelEventHandler(events, access).deleteDraft(ORG, event.id());
+            cancelHandler().deleteDraft(ORG, event.id());
 
             verify(events).deleteEvent(event.id());
         }
@@ -417,9 +524,7 @@ class EventLifecycleHandlersTest {
             Event event = event(venueId, status);
             when(events.findByIdForOrganization(ORG, event.id())).thenReturn(Optional.of(event));
 
-            assertApiError(
-                    () -> new CancelEventHandler(events, access).deleteDraft(ORG, event.id()),
-                    CatalogErrorCode.INVALID_EVENT_STATE);
+            assertApiError(() -> cancelHandler().deleteDraft(ORG, event.id()), CatalogErrorCode.INVALID_EVENT_STATE);
             verify(events, never()).deleteEvent(any());
         }
 
@@ -429,9 +534,7 @@ class EventLifecycleHandlersTest {
             UUID eventId = UUID.randomUUID();
             when(events.findByIdForOrganization(ORG, eventId)).thenReturn(Optional.empty());
 
-            assertApiError(
-                    () -> new CancelEventHandler(events, access).deleteDraft(ORG, eventId),
-                    CatalogErrorCode.EVENT_NOT_FOUND);
+            assertApiError(() -> cancelHandler().deleteDraft(ORG, eventId), CatalogErrorCode.EVENT_NOT_FOUND);
         }
     }
 

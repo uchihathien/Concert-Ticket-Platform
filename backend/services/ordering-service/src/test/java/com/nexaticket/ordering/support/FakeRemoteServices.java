@@ -41,6 +41,59 @@ public class FakeRemoteServices {
         return new FakePricing();
     }
 
+    @Bean
+    @Primary
+    public FakeRefundGuards fakeRefundGuards() {
+        return new FakeRefundGuards();
+    }
+
+    /**
+     * Ba câu hỏi trước khi hoàn tiền. Mặc định: sự kiện cho hoàn không giới hạn thời gian, suất diễn còn rất xa,
+     * chưa vé nào được soát — tức là đơn nào cũng đủ điều kiện, và mỗi test bật đúng một lý do từ chối.
+     */
+    public static class FakeRefundGuards implements com.nexaticket.ordering.domain.port.RefundGuardsPort {
+
+        public java.util.Optional<com.nexaticket.kernel.refund.RefundPolicy> policy =
+                java.util.Optional.of(new com.nexaticket.kernel.refund.RefundPolicy(true, 0));
+        public java.util.Optional<Instant> showStartsAt =
+                java.util.Optional.of(Instant.now().plus(java.time.Duration.ofDays(30)));
+        public int checkedIn;
+
+        /** Bật để mọi câu hỏi ném RemoteCallException — mô phỏng ai-chatbox/catalog/ticketing không trả lời. */
+        public boolean unavailable;
+
+        public void reset() {
+            policy = java.util.Optional.of(new com.nexaticket.kernel.refund.RefundPolicy(true, 0));
+            showStartsAt = java.util.Optional.of(Instant.now().plus(java.time.Duration.ofDays(30)));
+            checkedIn = 0;
+            unavailable = false;
+        }
+
+        @Override
+        public java.util.Optional<com.nexaticket.kernel.refund.RefundPolicy> refundPolicyOf(UUID eventId) {
+            failIfUnavailable();
+            return policy;
+        }
+
+        @Override
+        public java.util.Optional<Instant> showStartsAt(UUID eventId, UUID eventSessionId) {
+            failIfUnavailable();
+            return showStartsAt;
+        }
+
+        @Override
+        public int checkedInTickets(UUID orderId) {
+            failIfUnavailable();
+            return checkedIn;
+        }
+
+        private void failIfUnavailable() {
+            if (unavailable) {
+                throw new RemoteCallException("refund-guards", "unavailable", null);
+            }
+        }
+    }
+
     /** Inventory giả. Mặc định đặt chỗ thành công 2 ghế, mỗi ghế 1.500.000đ. */
     public static class FakeInventory implements InventoryPort {
 
@@ -92,6 +145,25 @@ public class FakeRemoteServices {
                 throw new RemoteCallException("inventory-service", "bù trừ hỏng giả lập", null);
             }
             cancelledOrders.add(orderId);
+        }
+
+        public final List<UUID> reclaimedOrders = new ArrayList<>();
+
+        /** Bật để reclaimReservation() bị Inventory từ chối dứt khoát: ghế đã bán cho người khác. */
+        public boolean reclaimRefused;
+
+        /** Bật để reclaimReservation() ném RemoteCallException — mô phỏng timeout. */
+        public boolean reclaimTimesOut;
+
+        @Override
+        public void reclaimReservation(UUID orderId) {
+            if (reclaimRefused) {
+                throw new SeatsUnavailableException("SEAT_UNAVAILABLE", "ghế đã bán cho người khác (giả lập)");
+            }
+            if (reclaimTimesOut) {
+                throw new RemoteCallException("inventory-service", "timeout giả lập", null);
+            }
+            reclaimedOrders.add(orderId);
         }
     }
 

@@ -3,12 +3,14 @@ package com.nexaticket.aichatbox.application.knowledge;
 
 import com.nexaticket.aichatbox.application.AiChatboxErrorCode;
 import com.nexaticket.aichatbox.application.agent.AgentProperties;
-import com.nexaticket.aichatbox.domain.model.RefundPolicy;
+import com.nexaticket.aichatbox.domain.model.EventRules;
 import com.nexaticket.aichatbox.domain.port.EmbeddingPort;
 import com.nexaticket.aichatbox.domain.port.KnowledgeTitleTakenException;
 import com.nexaticket.aichatbox.domain.port.VectorStorePort;
+import com.nexaticket.kernel.refund.RefundPolicy;
 import com.nexaticket.platform.web.error.ApiException;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -141,6 +143,19 @@ public class KnowledgeBaseUseCase {
                 published,
                 refundPolicy.allowed() ? refundPolicy.windowHours() + "h" : "không");
         return rules(eventId);
+    }
+
+    /**
+     * Chính sách hoàn vé của quy định <b>đã công bố</b> — đúng bản mà trợ lý đọc ({@code findRules}), để nút
+     * hoàn tiền của đơn hàng và câu trả lời của trợ lý không bao giờ lệch nhau. Bản nháp không tính. Rỗng nghĩa
+     * là chưa ai khai, khác với "đã khai là không hoàn" ({@code allowed=false}).
+     */
+    @Transactional(readOnly = true)
+    public Optional<KnowledgeViews.RefundPolicyRow> publishedRefundPolicy(UUID eventId) {
+        return knowledge
+                .findRules(eventId)
+                .map(EventRules::refundPolicy)
+                .map(p -> new KnowledgeViews.RefundPolicyRow(p.allowed(), p.windowHours()));
     }
 
     @Transactional(readOnly = true)
