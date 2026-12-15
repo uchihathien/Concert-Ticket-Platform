@@ -43,9 +43,12 @@ logs/
 __pycache__/
 *.pyc
 
-# Dữ liệu cào từ Ticketbox (ảnh + JSON) và môi trường Python của script — chỉ để demo cục bộ,
-# không đưa lên GitHub. Xem scripts/ticketbox/README.md.
-scripts/ticketbox/data/
+# Dữ liệu cào từ Ticketbox. Lên git chỉ phần đủ để máy khác nạp lại bằng
+# scripts/ticketbox/nap-du-lieu.sh: dữ liệu thô (events.json) và ảnh bìa đã thu nhỏ. Ảnh gốc
+# (~55 MB), kết quả chuẩn hoá (sinh lại được) và imported.json (id trên máy này) thì không.
+scripts/ticketbox/data/*
+!scripts/ticketbox/data/events.json
+!scripts/ticketbox/data/images-normalized/
 scripts/ticketbox/.venv/
 scripts/ticketbox/**/__pycache__/
 scripts/ticketbox/.pytest_cache/
