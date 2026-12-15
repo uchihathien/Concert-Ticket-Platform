@@ -1,5 +1,7 @@
 # Báo cáo load test (k6) — lần chạy trên máy dev
 
+> Lần đo sau (15/12/2026), tải tăng tới mức 30.000 người dùng: [load-test-30k-report.md](load-test-30k-report.md).
+
 Báo cáo này điền cho [load-test-plan.md](load-test-plan.md), nhưng **không phải** phép thử của cổng
 Milestone 03. Kế hoạch đòi 10.000 người dùng đồng thời trên staging cỡ production; đây là lần chạy đầu
 tiên của bộ script `load-tests/k6/`, trên **một laptop 16 GB** nơi k6, Docker, Keycloak, RabbitMQ,
