@@ -1,0 +1,467 @@
+# Compose dành RIÊNG cho Dokploy (build cục bộ, ingress Traefik). KHÔNG phải pipeline AWS.
+#
+# Khác với `prod.yml` (dùng cho máy chủ AWS, nginx + certbot tự quản TLS trên host), file này:
+#   - để Dokploy tự build 13 image backend từ chính commit vừa push (sourceType: git), không pull
+#     ảnh có sẵn từ GHCR — mục tiêu là "push code -> Dokploy tự build lại", không phải promote ảnh.
+#   - KHÔNG chạy nginx/certbot: Traefik của Dokploy là ingress duy nhất, đọc domain qua label
+#     `traefik.http.routers.*` ngay dưới đây. Mọi proxy_pass 127.0.0.1 trong deploy/nginx/*.conf
+#     không áp dụng ở đây.
+#   - api-gateway, Keycloak, realtime-gateway và objectstore có label định tuyến Traefik và
+#     không publish cổng ra host. Các dịch vụ còn lại chỉ vào network của stack backend.
+#   - network `dokploy-network` dùng CHUNG với stack frontend (deploy/compose/dokploy.yml của repo
+#     Concert-Ticket-Frontend) — đây CHÍNH LÀ network Dokploy tự tạo lúc cài đặt, khai
+#     `external: true` để join vào chứ không tạo mới (xem ghi chú ở cuối file).
+#   - TLS do Cloudflare Tunnel lo ở biên, Traefik chỉ nhận HTTP trên entrypoint `web` — xem ghi chú
+#     ở cuối file, mục networks.
+#
+# Biến môi trường: đọc từ Dokploy > Project > Environment > "+ Add Environment Variable", cùng bộ
+# khoá với deploy/compose/prod.env.example — THIẾU một biến bắt buộc thì service đó từ chối khởi
+# động (ProductionHardening), đúng hành vi ở AWS.
+name: nexaticket-dokploy
+
+x-service-env: &service-env
+  SPRING_PROFILES_ACTIVE: prod
+  NEXATICKET_INTERNAL_SHAREDSECRET: ${INTERNAL_SHARED_SECRET:?can INTERNAL_SHARED_SECRET}
+  OIDC_ISSUER: ${OIDC_ISSUER:?can OIDC_ISSUER, vi du https://nexa-auth.dainn.online/realms/nexaticket}
+  RABBITMQ_HOST: rabbitmq
+  RABBITMQ_USER: ${RABBITMQ_USER:?can RABBITMQ_USER}
+  RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?can RABBITMQ_PASSWORD}
+  REDIS_HOST: redis
+  NEXATICKET_IDENTITY_BASEURL: http://identity-service:8080
+  SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?can REDIS_PASSWORD}
+  IDENTITY_URL: http://identity-service:8080
+  CATALOG_URL: http://catalog-service:8080
+  INVENTORY_URL: http://inventory-service:8080
+  ORDERING_URL: http://ordering-service:8080
+  PAYMENT_URL: http://payment-service:8080
+  LEDGER_URL: http://ledger-service:8080
+  PAYOUT_URL: http://payout-service:8080
+  TICKETING_URL: http://ticketing-service:8080
+  NOTIFICATION_URL: http://notification-service:8080
+  ANALYTICS_URL: http://analytics-service:8080
+  AICHATBOX_URL: http://ai-chatbox-service:8080
+  CATALOG_DEMO_DATA: "false"
+  IDENTITY_DEMO_DATA: "false"
+  LOG_LEVEL: ${LOG_LEVEL:-INFO}
+  TRACING_ENABLED: "false"
+
+x-service-base: &service-base
+  restart: unless-stopped
+  depends_on:
+    postgres: {condition: service_healthy}
+    rabbitmq-topology: {condition: service_completed_successfully}
+  mem_limit: ${SERVICE_MEMORY:-768m}
+  networks: [default]
+  logging:
+    driver: json-file
+    options: {max-size: "20m", max-file: "5"}
+
+services:
+  identity-service:
+    <<: *service-base
+    build: {context: ../.., dockerfile: backend/Dockerfile, args: {SERVICE: identity-service}}
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://postgres:5432/identity_db
+      DB_USER: identity
+      DB_PASSWORD: ${DB_PASSWORD_IDENTITY:?can DB_PASSWORD_IDENTITY}
+      SUPER_ADMIN_EMAILS: ${SUPER_ADMIN_EMAILS:?can SUPER_ADMIN_EMAILS}
+      OIDC_BASE_URL: http://keycloak:8080
+      KEYCLOAK_ADMIN_CLIENT_SECRET: ${KC_SECRET_IDENTITY_ADMIN:?can KC_SECRET_IDENTITY_ADMIN}
+      PASSWORD_RESET_REDIRECT_URI: ${WEB_ADMIN_URL:?}/login
+
+  catalog-service:
+    <<: *service-base
+    build: {context: ../.., dockerfile: backend/Dockerfile, args: {SERVICE: catalog-service}}
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://postgres:5432/catalog_db
+      DB_USER: catalog
+      DB_PASSWORD: ${DB_PASSWORD_CATALOG:?can DB_PASSWORD_CATALOG}
+      MEDIA_ENDPOINT: http://objectstore:9000
+      MEDIA_PUBLIC_URL: ${MEDIA_PUBLIC_URL:?can MEDIA_PUBLIC_URL}
+      MEDIA_ACCESS_KEY: ${MEDIA_ACCESS_KEY:?can MEDIA_ACCESS_KEY}
+      MEDIA_SECRET_KEY: ${MEDIA_SECRET_KEY:?can MEDIA_SECRET_KEY}
+      MEDIA_ALLOW_EXTERNAL_URLS: "false"
+
+  inventory-service:
+    <<: *service-base
+    build: {context: ../.., dockerfile: backend/Dockerfile, args: {SERVICE: inventory-service}}
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://postgres:5432/inventory_db
+      DB_USER: inventory
+      DB_PASSWORD: ${DB_PASSWORD_INVENTORY:?can DB_PASSWORD_INVENTORY}
+      INVENTORY_DEMO_OCCUPANCY: "0"
+
+  ordering-service:
+    <<: *service-base
+    build: {context: ../.., dockerfile: backend/Dockerfile, args: {SERVICE: ordering-service}}
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://postgres:5432/ordering_db
+      DB_USER: ordering
+      DB_PASSWORD: ${DB_PASSWORD_ORDERING:?can DB_PASSWORD_ORDERING}
+
+  payment-service:
+    <<: *service-base
+    build: {context: ../.., dockerfile: backend/Dockerfile, args: {SERVICE: payment-service}}
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://postgres:5432/payment_db
+      DB_USER: payment
+      DB_PASSWORD: ${DB_PASSWORD_PAYMENT:?can DB_PASSWORD_PAYMENT}
+      PAYOS_CLIENT_ID: ${PAYOS_CLIENT_ID:?can PAYOS_CLIENT_ID}
+      PAYOS_API_KEY: ${PAYOS_API_KEY:?can PAYOS_API_KEY}
+      PAYOS_CHECKSUM_KEY: ${PAYOS_CHECKSUM_KEY:?can PAYOS_CHECKSUM_KEY}
+      PAYOS_WEBHOOK_URL: ${PUBLIC_API_BASE_URL:?}/api/billing/bank/webhook/payos
+      WEB_BASE_URL: ${WEB_CUSTOMER_URL:?can WEB_CUSTOMER_URL}
+      PAYMENT_SANDBOX: "false"
+
+  ledger-service:
+    <<: *service-base
+    build: {context: ../.., dockerfile: backend/Dockerfile, args: {SERVICE: ledger-service}}
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://postgres:5432/ledger_db
+      DB_USER: ledger_app
+      DB_PASSWORD: ${DB_PASSWORD_LEDGER_APP:?can DB_PASSWORD_LEDGER_APP}
+      DB_MIGRATION_USER: ledger_owner
+      DB_MIGRATION_PASSWORD: ${DB_PASSWORD_LEDGER_OWNER:?can DB_PASSWORD_LEDGER_OWNER}
+
+  payout-service:
+    <<: *service-base
+    build: {context: ../.., dockerfile: backend/Dockerfile, args: {SERVICE: payout-service}}
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://postgres:5432/payout_db
+      DB_USER: payout
+      DB_PASSWORD: ${DB_PASSWORD_PAYOUT:?can DB_PASSWORD_PAYOUT}
+
+  ticketing-service:
+    <<: *service-base
+    build: {context: ../.., dockerfile: backend/Dockerfile, args: {SERVICE: ticketing-service}}
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://postgres:5432/ticketing_db
+      DB_USER: ticketing
+      DB_PASSWORD: ${DB_PASSWORD_TICKETING:?can DB_PASSWORD_TICKETING}
+
+  notification-service:
+    <<: *service-base
+    build: {context: ../.., dockerfile: backend/Dockerfile, args: {SERVICE: notification-service}}
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://postgres:5432/notification_db
+      DB_USER: notification
+      DB_PASSWORD: ${DB_PASSWORD_NOTIFICATION:?can DB_PASSWORD_NOTIFICATION}
+      SMTP_HOST: ${SMTP_HOST:?can SMTP_HOST}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_USERNAME: ${SMTP_USER:?}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?}
+      SMTP_AUTH: "true"
+      SMTP_STARTTLS: "true"
+      MAIL_FROM: ${SMTP_FROM:?can SMTP_FROM}
+      WEB_BASE_URL: ${WEB_CUSTOMER_URL:?}
+
+  analytics-service:
+    <<: *service-base
+    build: {context: ../.., dockerfile: backend/Dockerfile, args: {SERVICE: analytics-service}}
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://postgres:5432/analytics_db
+      DB_USER: analytics
+      DB_PASSWORD: ${DB_PASSWORD_ANALYTICS:?can DB_PASSWORD_ANALYTICS}
+
+  ai-chatbox-service:
+    <<: *service-base
+    build: {context: ../.., dockerfile: backend/Dockerfile, args: {SERVICE: ai-chatbox-service}}
+    depends_on:
+      postgres: {condition: service_healthy}
+      rabbitmq-topology: {condition: service_completed_successfully}
+      ollama-model: {condition: service_completed_successfully}
+    environment:
+      <<: *service-env
+      DB_URL: jdbc:postgresql://postgres:5432/ai_chatbox_db
+      DB_USER: ai_chatbox
+      DB_PASSWORD: ${DB_PASSWORD_AI_CHATBOX:?can DB_PASSWORD_AI_CHATBOX}
+      ORDERING_URL: http://ordering-service:8080
+      AI_PROVIDER: anthropic
+      EMBEDDING_PROVIDER: local
+      OLLAMA_URL: http://ollama:11434
+      OLLAMA_EMBEDDING_MODEL: ${OLLAMA_EMBEDDING_MODEL:-bge-m3}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:?can ANTHROPIC_API_KEY}
+      ANTHROPIC_BASE_URL: ${ANTHROPIC_BASE_URL:?can ANTHROPIC_BASE_URL}
+      AGENT_MODEL: ${AGENT_MODEL:?can AGENT_MODEL}
+      AGENT_MAX_CONCURRENT_TURNS: ${AGENT_MAX_CONCURRENT_TURNS:-16}
+      AGENT_MAX_QUEUED_TURNS: ${AGENT_MAX_QUEUED_TURNS:-32}
+      AGENT_MAX_TURNS_PER_USER: ${AGENT_MAX_TURNS_PER_USER:-2}
+    mem_limit: ${AICHATBOX_MEMORY:-1g}
+
+  # Mô hình local — ở đây dùng CHỈ để nhúng (bge-m3), không tải model chat 7B vì AI_PROVIDER=anthropic
+  # trỏ qua proxy ngoài. KHÔNG khai `profiles: ["ai-local"]` như prod.yml gốc: Dokploy build command
+  # chạy `docker compose up -d --build` trần, không truyền `--profile` hay COMPOSE_PROFILES — một
+  # service đứng sau profile sẽ KHÔNG BAO GIỜ được tạo, bất kể biến môi trường nào được set. Không
+  # publish domain: không có xác thực, chỉ ai-chatbox-service gọi tới qua mạng nội bộ.
+  ollama:
+    image: ollama/ollama:latest
+    restart: unless-stopped
+    networks: [default]
+    volumes: [ollamadata:/root/.ollama]
+    mem_limit: ${OLLAMA_MEMORY:-8g}
+    healthcheck:
+      test: ["CMD-SHELL", "ollama list >/dev/null 2>&1 || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  # Pull model nhúng rồi TỰ THOÁT (mã 0). Ảnh Ollama không mang theo model nào (prod.yml đã ghi rõ
+  # chú thích này); ở AWS bước pull chạy TAY sau deploy, nhưng Dokploy không có khái niệm "chạy lệnh
+  # thủ công sau up" — nên ở đây là một service init, giống rabbitmq-topology.
+  ollama-model:
+    image: ollama/ollama:latest
+    restart: "no"
+    networks: [default]
+    entrypoint: ["ollama", "pull", "${OLLAMA_EMBEDDING_MODEL:-bge-m3}"]
+    environment:
+      OLLAMA_HOST: ollama:11434
+    depends_on:
+      ollama: {condition: service_healthy}
+
+  # WebSocket công khai qua nexa-ws.dainn.online. KHÔNG có trong prod.yml gốc (bug đã biết — xem
+  # docs/testing/core-features/09_FINAL_CONCLUSION.md BUG-02); ở đây sửa luôn bằng domain Traefik.
+  realtime-gateway:
+    <<: *service-base
+    build: {context: ../.., dockerfile: backend/Dockerfile, args: {SERVICE: realtime-gateway}}
+    environment:
+      <<: *service-env
+      NEXATICKET_REALTIME_ALLOWEDORIGINS: ${WEB_CUSTOMER_URL:?},${WEB_ADMIN_URL:?},${WEB_SCANNER_URL:?}
+    networks: [default, dokploy-network]
+    depends_on:
+      rabbitmq-topology: {condition: service_completed_successfully}
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.nexa-ws.rule: Host(`nexa-ws.dainn.online`) && PathPrefix(`/ws/`)
+      traefik.http.routers.nexa-ws.entrypoints: web
+      traefik.http.services.nexa-ws.loadbalancer.server.port: "8080"
+
+  # Cửa DUY NHẤT từ internet vào backend.
+  api-gateway:
+    restart: unless-stopped
+    build: {context: ../.., dockerfile: backend/Dockerfile, args: {SERVICE: api-gateway}}
+    mem_limit: ${SERVICE_MEMORY:-768m}
+    networks:
+      default: {}
+      dokploy-network:
+        aliases: [nexa-backend-api]
+    environment:
+      SPRING_PROFILES_ACTIVE: prod
+      NEXATICKET_INTERNAL_SHAREDSECRET: ${INTERNAL_SHARED_SECRET:?}
+      OIDC_ISSUER: ${OIDC_ISSUER:?}
+      REDIS_HOST: redis
+      SPRING_DATA_REDIS_PASSWORD: ${REDIS_PASSWORD:?can REDIS_PASSWORD}
+      NEXATICKET_GATEWAY_ALLOWEDORIGINS: ${WEB_CUSTOMER_URL:?},${WEB_ADMIN_URL:?},${WEB_SCANNER_URL:?},${WEB_PLATFORM_URL:?}
+      NEXATICKET_GATEWAY_TRUSTEDPROXYCOUNT: ${TRUSTED_PROXY_COUNT:-1}
+      IDENTITY_URL: http://identity-service:8080
+      CATALOG_URL: http://catalog-service:8080
+      INVENTORY_URL: http://inventory-service:8080
+      ORDERING_URL: http://ordering-service:8080
+      TICKETING_URL: http://ticketing-service:8080
+      ANALYTICS_URL: http://analytics-service:8080
+      LEDGER_URL: http://ledger-service:8080
+      PAYMENT_URL: http://payment-service:8080
+      AICHATBOX_URL: http://ai-chatbox-service:8080
+      TRACING_ENABLED: "false"
+    depends_on:
+      redis: {condition: service_healthy}
+    logging:
+      driver: json-file
+      options: {max-size: "20m", max-file: "5"}
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.nexa-api.rule: Host(`nexa-api.dainn.online`)
+      traefik.http.routers.nexa-api.entrypoints: web
+      traefik.http.services.nexa-api.loadbalancer.server.port: "8080"
+
+  # --- Hạ tầng ---------------------------------------------------------------
+  postgres:
+    image: pgvector/pgvector:pg16
+    restart: unless-stopped
+    networks: [default]
+    command: ["postgres", "-c", "max_connections=200"]
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${POSTGRES_SUPERUSER_PASSWORD:?can POSTGRES_SUPERUSER_PASSWORD}
+      DB_PASSWORD_IDENTITY: ${DB_PASSWORD_IDENTITY:?}
+      DB_PASSWORD_CATALOG: ${DB_PASSWORD_CATALOG:?}
+      DB_PASSWORD_INVENTORY: ${DB_PASSWORD_INVENTORY:?}
+      DB_PASSWORD_ORDERING: ${DB_PASSWORD_ORDERING:?}
+      DB_PASSWORD_PAYMENT: ${DB_PASSWORD_PAYMENT:?}
+      DB_PASSWORD_LEDGER_OWNER: ${DB_PASSWORD_LEDGER_OWNER:?}
+      DB_PASSWORD_LEDGER_APP: ${DB_PASSWORD_LEDGER_APP:?}
+      DB_PASSWORD_PAYOUT: ${DB_PASSWORD_PAYOUT:?}
+      DB_PASSWORD_TICKETING: ${DB_PASSWORD_TICKETING:?}
+      DB_PASSWORD_NOTIFICATION: ${DB_PASSWORD_NOTIFICATION:?}
+      DB_PASSWORD_ANALYTICS: ${DB_PASSWORD_ANALYTICS:?}
+      DB_PASSWORD_AI_CHATBOX: ${DB_PASSWORD_AI_CHATBOX:?}
+      DB_PASSWORD_KEYCLOAK: ${DB_PASSWORD_KEYCLOAK:?}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ./initdb-prod:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    networks: [default]
+    command: ["redis-server", "--appendonly", "yes", "--requirepass", "${REDIS_PASSWORD:?can REDIS_PASSWORD}"]
+    volumes: [redisdata:/data]
+    healthcheck:
+      test: ["CMD", "redis-cli", "--no-auth-warning", "-a", "${REDIS_PASSWORD}", "ping"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+
+  rabbitmq:
+    image: nexaticket/rabbitmq-delayed:${RABBITMQ_TAG:-local}
+    build: {context: ../rabbitmq}
+    restart: unless-stopped
+    networks: [default]
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USER:?}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?}
+    volumes: [rabbitdata:/var/lib/rabbitmq]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_running"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+
+  # Áp deploy/rabbitmq/topology.yaml (exchange/queue/DLQ) lên broker rồi TỰ THOÁT (mã 0).
+  #
+  # VÌ SAO PHẢI TỒN TẠI: analytics/inventory/ledger/notification/ticketing-service có
+  # @RabbitListener khai queue theo tên cố định; thiếu bước này broker lên trắng, năm service đó
+  # crash-loop ngay lúc khai queue (xem deploy/scripts/apply-topology.sh — cùng bug đã xảy ra thật
+  # ở pipeline AWS trước khi bước này được thêm vào đó).
+  #
+  # `restart: "no"`: đây là job một lần, không phải service dài hạn — "no" để Dokploy/compose
+  # không hồi sinh nó liên tục sau khi đã thoát mã 0.
+  rabbitmq-topology:
+    build: {context: ../.., dockerfile: deploy/rabbitmq/Dockerfile.topology}
+    restart: "no"
+    networks: [default]
+    environment:
+      RABBITMQ_USER: ${RABBITMQ_USER:?}
+      RABBITMQ_PASSWORD: ${RABBITMQ_PASSWORD:?}
+    depends_on:
+      rabbitmq: {condition: service_healthy}
+
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.0
+    restart: unless-stopped
+    networks: [default, dokploy-network]
+    command: ["start", "--import-realm"]
+    environment:
+      KC_DB: postgres
+      KC_DB_URL: jdbc:postgresql://postgres:5432/keycloak_db
+      KC_DB_USERNAME: keycloak
+      KC_DB_PASSWORD: ${DB_PASSWORD_KEYCLOAK:?}
+      KC_HOSTNAME: ${KEYCLOAK_HOSTNAME:?can KEYCLOAK_HOSTNAME, vi du https://nexa-auth.dainn.online}
+      KC_PROXY_HEADERS: xforwarded
+      KC_HTTP_ENABLED: "true"
+      KC_HEALTH_ENABLED: "true"
+      KC_BOOTSTRAP_ADMIN_USERNAME: ${KEYCLOAK_ADMIN_USER:?}
+      KC_BOOTSTRAP_ADMIN_PASSWORD: ${KEYCLOAK_ADMIN_PASSWORD:?}
+      KC_SECRET_WEB_CUSTOMER: ${KC_SECRET_WEB_CUSTOMER:?}
+      KC_SECRET_WEB_ADMIN: ${KC_SECRET_WEB_ADMIN:?}
+      KC_SECRET_WEB_SCANNER: ${KC_SECRET_WEB_SCANNER:?}
+      KC_SECRET_WEB_PLATFORM: ${KC_SECRET_WEB_PLATFORM:?}
+      KC_SECRET_IDENTITY_ADMIN: ${KC_SECRET_IDENTITY_ADMIN:?}
+      WEB_CUSTOMER_URL: ${WEB_CUSTOMER_URL:?}
+      WEB_ADMIN_URL: ${WEB_ADMIN_URL:?}
+      WEB_SCANNER_URL: ${WEB_SCANNER_URL:?}
+      WEB_PLATFORM_URL: ${WEB_PLATFORM_URL:?}
+      SMTP_HOST: ${SMTP_HOST:?}
+      SMTP_PORT: ${SMTP_PORT:-587}
+      SMTP_FROM: ${SMTP_FROM:?}
+      SMTP_USER: ${SMTP_USER:?}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:?}
+    volumes:
+      - ../keycloak/nexaticket-realm.prod.json:/opt/keycloak/data/import/realm.json:ro
+      - ../keycloak/themes:/opt/keycloak/themes:ro
+    depends_on:
+      postgres: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "exec 3<>/dev/tcp/127.0.0.1/9000 && printf 'GET /health/ready HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n' >&3 && grep -q '\"status\": \"UP\"' <&3"]
+      interval: 10s
+      timeout: 5s
+      retries: 30
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.nexa-auth.rule: Host(`nexa-auth.dainn.online`) && (PathPrefix(`/realms/nexaticket/`) || PathPrefix(`/resources/`))
+      traefik.http.routers.nexa-auth.middlewares: nexa-auth-origin
+      traefik.http.middlewares.nexa-auth-origin.headers.customrequestheaders.X-Forwarded-Proto: https
+      traefik.http.middlewares.nexa-auth-origin.headers.customrequestheaders.X-Forwarded-Port: "443"
+      traefik.http.routers.nexa-auth.entrypoints: web
+      traefik.http.services.nexa-auth.loadbalancer.server.port: "8080"
+
+  objectstore:
+    image: chrislusf/seaweedfs:4.47
+    restart: unless-stopped
+    networks: [default, dokploy-network]
+    environment:
+      MEDIA_ACCESS_KEY: ${MEDIA_ACCESS_KEY:?can MEDIA_ACCESS_KEY}
+      MEDIA_SECRET_KEY: ${MEDIA_SECRET_KEY:?can MEDIA_SECRET_KEY}
+      MEDIA_CORS_ORIGIN: ${MEDIA_CORS_ORIGIN:?can MEDIA_CORS_ORIGIN}
+    entrypoint:
+      - /bin/sh
+      - -c
+      - |
+        cat > /tmp/s3.json <<EOF
+        {"identities":[
+          {"name":"anonymous","actions":["Read"]},
+          {"name":"app","credentials":[{"accessKey":"$${MEDIA_ACCESS_KEY}","secretKey":"$${MEDIA_SECRET_KEY}"}],
+           "actions":["Admin","Read","Write","List","Tagging"]}
+        ]}
+        EOF
+        exec weed server -dir=/data -ip.bind=0.0.0.0 -s3 -s3.port=9000 -s3.config=/tmp/s3.json \
+          -s3.allowedOrigins="$${MEDIA_CORS_ORIGIN}" -s3.autoCreateBucket
+    volumes: [mediadata:/data]
+    healthcheck:
+      test: ["CMD", "curl", "-sf", "-o", "/dev/null", "http://localhost:9000/status"]
+      interval: 10s
+      timeout: 5s
+      retries: 20
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: dokploy-network
+      traefik.http.routers.nexa-media.rule: Host(`nexa-media.dainn.online`)
+      traefik.http.routers.nexa-media.entrypoints: web
+      traefik.http.services.nexa-media.loadbalancer.server.port: "9000"
+
+volumes:
+  pgdata:
+  redisdata:
+  rabbitdata:
+  mediadata:
+  ollamadata:
+
+# `dokploy-network` được chính Dokploy tạo lúc cài đặt (overlay, attachable) — Traefik của nó đã
+# nằm sẵn trong network này. KHÔNG tự tạo lại; khai `external: true` để compose join vào network có
+# sẵn thay vì tạo một network trùng tên. Stack frontend (repo Concert-Ticket-Frontend,
+# deploy/compose/dokploy.yml) join CÙNG network này để hai stack gọi nhau qua tên service.
+#
+# TLS: Cloudflare Tunnel đứng trước Traefik và tự lo HTTPS ở biên (trình duyệt <-> Cloudflare).
+# Traefik ở đây chỉ nhận HTTP thường trên entrypoint `web` (cổng 80) rồi route theo Host() — KHÔNG
+# tự xin Let's Encrypt (httpChallenge cần Let's Encrypt gọi thẳng cổng 80 của máy, không khớp với
+# tunnel). Do đó mọi router label dưới đây dùng `entrypoints: web`, không có `tls.certResolver`.
+networks:
+  dokploy-network:
+    external: true
