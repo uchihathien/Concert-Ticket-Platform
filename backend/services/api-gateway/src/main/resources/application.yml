@@ -75,18 +75,25 @@ spring:
             # của identity, nên thứ tự giữa hai cái đó không quan trọng. Nhưng nó vẫn phải có mặt:
             # thiếu route thì khu vực khung concert của Tổng công ty nhận 404 của chính gateway, và
             # người ta sẽ đi soi catalog-service đang chạy hoàn toàn tốt.
+            #
+            # Thống kê của ban tổ chức (`/v1/organizations/*/stats/<nguồn>/**`) chia theo service giữ
+            # dữ liệu gốc: orders → ordering, checkins → ticketing, inventory → inventory, catalog →
+            # catalog. Trước đây các mẫu này khai bằng code với `@Profile("!prod")`, nên trên prod
+            # chúng rơi xuống `/v1/organizations/**` của identity và mọi trang thống kê nhận 404.
+            # Khai ở đây thì dev và prod dùng chung một bảng route, và có `default-filters`.
+            # Cả bốn route đứng TRƯỚC identity, nên được xét trước `/v1/organizations/**`.
             - id: catalog
               uri: ${CATALOG_URL:http://localhost:8091}
               predicates:
-                - Path=/v1/events/**,/v1/organizations/*/venues/**,/v1/organizations/*/events/**,/v1/organizations/*/checkin-sessions,/v1/organizations/*/concert-templates/**,/v1/organizations/*/dashboard,/v1/platform/concert-templates/**,/v1/organizations/*/uploads/**,/v1/organizations/*/promotions/**
+                - Path=/v1/events/**,/v1/organizations/*/venues/**,/v1/organizations/*/events/**,/v1/organizations/*/checkin-sessions,/v1/organizations/*/concert-templates/**,/v1/organizations/*/dashboard,/v1/platform/concert-templates/**,/v1/organizations/*/uploads/**,/v1/organizations/*/promotions/**,/v1/organizations/*/stats/catalog/**
             - id: ticketing
               uri: ${TICKETING_URL:http://localhost:8097}
               predicates:
-                - Path=/v1/me/tickets,/v1/orders/*/tickets,/v1/sessions/*/checkins,/v1/organizations/*/tickets,/v1/organizations/*/sessions/*/checkins,/v1/organizations/*/sessions/*/checkins/**,/v1/organizations/*/checkin/**,/v1/organizations/*/checkin-assignments/**
+                - Path=/v1/me/tickets,/v1/orders/*/tickets,/v1/sessions/*/checkins,/v1/organizations/*/tickets,/v1/organizations/*/sessions/*/checkins,/v1/organizations/*/sessions/*/checkins/**,/v1/organizations/*/checkin/**,/v1/organizations/*/checkin-assignments/**,/v1/organizations/*/stats/checkins/**
             - id: ordering
               uri: ${ORDERING_URL:http://localhost:8093}
               predicates:
-                - Path=/v1/me/orders,/v1/orders/**
+                - Path=/v1/me/orders,/v1/orders/**,/v1/organizations/*/stats/orders/**
             # Lượt GIÀNH GHẾ. Hẹp hơn `/v1/sessions/**` nên phải đứng TRƯỚC route inventory.
             #
             # Đây là điểm tranh chấp thật của một đợt mở bán, và nó KHÔNG phải `/v1/holds/**` —
@@ -116,7 +123,7 @@ spring:
             - id: inventory
               uri: ${INVENTORY_URL:http://localhost:8092}
               predicates:
-                - Path=/v1/sessions/**,/v1/holds/**
+                - Path=/v1/sessions/**,/v1/holds/**,/v1/organizations/*/stats/inventory/**
             # Doanh thu của ban tổ chức. `/v1/admin/**` không chồng với mẫu nào khác, nhưng trước
             # đây KHÔNG CÓ route nào — nên trang Doanh thu nhận 404 của chính gateway, và không ai
             # đi tìm ở đúng chỗ.
