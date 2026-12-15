@@ -14,6 +14,7 @@ import static org.mockito.Mockito.when;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nexaticket.inventory.application.command.MaterializeSessionHandler;
+import com.nexaticket.inventory.application.command.SalesGateHandler;
 import com.nexaticket.inventory.domain.port.SessionMaterializer;
 import com.nexaticket.inventory.infrastructure.seed.DemoOccupancy;
 import com.nexaticket.inventory.support.AmqpMessages;
@@ -59,11 +60,12 @@ class SessionPublishedListenerTest {
                     .formatted(SESSION, EVENT, ORG, TYPE, TYPE, TYPE);
 
     private final MaterializeSessionHandler materialize = mock(MaterializeSessionHandler.class);
+    private final SalesGateHandler salesGate = mock(SalesGateHandler.class);
     private final ProcessedEvents processed = mock(ProcessedEvents.class);
     private final DemoOccupancy demo = mock(DemoOccupancy.class);
 
     private final SessionPublishedListener listener =
-            new SessionPublishedListener(materialize, processed, demo, new ObjectMapper());
+            new SessionPublishedListener(materialize, salesGate, processed, demo, new ObjectMapper());
 
     @BeforeEach
     void setUp() {
@@ -112,6 +114,50 @@ class SessionPublishedListenerTest {
                                     "A-1-2", "A", null, null, null, null, null, TYPE, "Ve ngoi", 1_500_000L, false));
             assertThat(manifest.standingBlocks())
                     .containsExactly(new SessionMaterializer.StandingBlock("GA", 3000, TYPE, "Ve dung", 800_000L));
+        }
+    }
+
+    @Nested
+    @DisplayName("Mở bán lại sau khi đã dừng")
+    class MoBanLai {
+
+        private static final String PUBLISHED_AT = "2026-10-05T08:30:00Z";
+
+        private String payloadWithPublishedAt() {
+            return VALID_PAYLOAD.replaceFirst("\\{", "{\"publishedAt\": \"" + PUBLISHED_AT + "\",");
+        }
+
+        @Test
+        @DisplayName("Message mang publishedAt: báo cửa bán mốc publish, để mốc dừng cũ hơn hết hiệu lực")
+        void mang_moc_publish() {
+            when(materialize.handle(any())).thenReturn(0);
+
+            listener.onSessionPublished(
+                    AmqpMessages.event(UUID.randomUUID(), "session.published", payloadWithPublishedAt()));
+
+            verify(salesGate).resume(SESSION, Instant.parse(PUBLISHED_AT));
+        }
+
+        @Test
+        @DisplayName("Message cũ không có publishedAt: vẫn dựng tồn kho, không đụng cửa bán")
+        void khong_co_moc_publish() {
+            when(materialize.handle(any())).thenReturn(3002);
+
+            listener.onSessionPublished(AmqpMessages.event(UUID.randomUUID(), "session.published", VALID_PAYLOAD));
+
+            verify(materialize).handle(any());
+            verifyNoInteractions(salesGate);
+        }
+
+        @Test
+        @DisplayName("publishedAt sai khuôn: message rác vĩnh viễn — ack và bỏ, không dựng nửa vời")
+        void moc_publish_sai_khuon() {
+            String payload = VALID_PAYLOAD.replaceFirst("\\{", "{\"publishedAt\": \"hôm qua\",");
+
+            assertThatCode(() -> listener.onSessionPublished(
+                            AmqpMessages.event(UUID.randomUUID(), "session.published", payload)))
+                    .doesNotThrowAnyException();
+            verifyNoInteractions(materialize, salesGate);
         }
     }
 

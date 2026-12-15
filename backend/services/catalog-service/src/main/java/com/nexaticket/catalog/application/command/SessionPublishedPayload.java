@@ -28,6 +28,11 @@ import java.util.stream.Collectors;
  * {@code UUID.fromString} và {@code Instant.parse}. Để kiểu {@code Instant} ở đây thì cách tuần tự
  * hoá phụ thuộc cấu hình {@code ObjectMapper} — một service bật {@code WRITE_DATES_AS_TIMESTAMPS}
  * là payload thành số epoch và bên nhận vỡ, ở runtime, chỉ với những message thật.
+ *
+ * @param publishedAt mốc publish của sự kiện theo đồng hồ của Catalog. Inventory so nó với
+ *     {@code haltedAt} của {@link SessionSalesHaltedPayload}: mốc nào mới hơn thì thắng, nên "rút
+ *     xuống rồi bán lại" không phụ thuộc thứ tự hai message tới nơi. Đồng bộ lại (resync) mang
+ *     nguyên mốc publish cũ — nó không mở bán lại một suất đã dừng sau đó.
  */
 public record SessionPublishedPayload(
         String eventSessionId,
@@ -35,6 +40,7 @@ public record SessionPublishedPayload(
         String organizationId,
         String salesOpenAt,
         String salesCloseAt,
+        String publishedAt,
         Limits limits,
         List<Seat> seats,
         List<StandingBlock> standingBlocks) {
@@ -144,6 +150,7 @@ public record SessionPublishedPayload(
                 event.organizationId().toString(),
                 session.salesOpenAt().toString(),
                 session.salesCloseAt().toString(),
+                event.publishedAt() == null ? null : event.publishedAt().toString(),
                 new Limits(
                         limits.maxSeatedPerHold(),
                         limits.maxStandingPerHold(),

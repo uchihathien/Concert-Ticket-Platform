@@ -36,6 +36,20 @@ public class JdbcCatalogQueries implements CatalogQueries {
     }
 
     @Override
+    public boolean sessionOnSale(UUID eventSessionId) {
+        Integer count = jdbc.queryForObject(
+                """
+                SELECT count(*)
+                  FROM event_sessions s
+                  JOIN events e ON e.id = s.event_id
+                 WHERE s.id = ? AND e.status = 'PUBLISHED'
+                """,
+                Integer.class,
+                eventSessionId);
+        return count != null && count > 0;
+    }
+
+    @Override
     public Optional<CatalogViews.SessionInfo> sessionInfo(UUID eventSessionId) {
         return jdbc
                 .query(

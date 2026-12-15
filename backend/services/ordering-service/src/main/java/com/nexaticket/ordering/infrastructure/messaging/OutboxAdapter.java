@@ -2,10 +2,12 @@
 package com.nexaticket.ordering.infrastructure.messaging;
 
 import com.nexaticket.ordering.domain.model.Order;
+import com.nexaticket.ordering.domain.model.RefundRequest;
 import com.nexaticket.ordering.domain.port.OutboxPort;
 import com.nexaticket.platform.outbox.OutboxWriter;
 import java.util.LinkedHashMap;
 import java.util.Map;
+import java.util.UUID;
 import org.springframework.stereotype.Component;
 
 /**
@@ -39,7 +41,43 @@ public class OutboxAdapter implements OutboxPort {
         payload.put("commissionBps", order.commissionBps());
         payload.put("commissionVnd", order.commission().amountVnd());
         payload.put("paidAt", order.paidAt().toString());
+        if (order.resolvedUnmatchedId() != null) {
+            // Đơn được công nhận đã trả nhờ một khoản tiền treo: tiền đã nằm trong sổ từ lúc vào (Nợ 1010 /
+            // Có 2030), nên Ledger phải ghi Nợ 2030 chứ không phải Nợ 1010 lần nữa — nếu không, tiền mặt
+            // bị đếm hai lần.
+            payload.put("unmatchedPaymentId", order.resolvedUnmatchedId().toString());
+        }
         writer.append(EXCHANGE, "Order", order.id(), "order.paid", payload);
+    }
+
+    @Override
+    public void orderRefunded(Order order, RefundRequest request) {
+        Map<String, Object> payload = basePayload(order);
+        // Ledger đảo đúng những gì N1 đã ghi: hoàn tổng, trừ lại phần tổ chức và hoa hồng. Gửi kèm để nó
+        // không phải gọi ngược Ordering.
+        payload.put("commissionVnd", order.commission().amountVnd());
+        payload.put("refundAmountVnd", request.refundAmountVnd());
+        payload.put("refundRequestId", request.id().toString());
+        payload.put("refundSource", request.source().name());
+        payload.put("reason", request.reason());
+        payload.put("refundedAt", order.refundedAt().toString());
+        writer.append(EXCHANGE, "Order", order.id(), "order.refunded", payload);
+    }
+
+    @Override
+    public void orderReviewRefunded(Order order, UUID unmatchedPaymentId) {
+        Map<String, Object> payload = basePayload(order);
+        payload.put("unmatchedPaymentId", unmatchedPaymentId.toString());
+        payload.put("refundedAt", order.refundedAt().toString());
+        writer.append(EXCHANGE, "Order", order.id(), "order.review-refunded", payload);
+    }
+
+    @Override
+    public void refundRejected(Order order, RefundRequest request) {
+        Map<String, Object> payload = basePayload(order);
+        payload.put("refundRequestId", request.id().toString());
+        payload.put("adminNote", request.adminNote());
+        writer.append(EXCHANGE, "Order", order.id(), "order.refund-rejected", payload);
     }
 
     @Override

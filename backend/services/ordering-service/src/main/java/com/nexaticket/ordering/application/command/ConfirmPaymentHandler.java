@@ -66,24 +66,46 @@ public class ConfirmPaymentHandler {
         MANUAL_REVIEW
     }
 
+    /**
+     * Số lần tối đa đọc-rồi-ghi lại khi ghi có điều kiện thua cuộc đua.
+     *
+     * <p>Vòng đời chỉ đi tiến (AWAITING → PAID/EXPIRED/CANCELLED → MANUAL_REVIEW), nên tối đa hai
+     * lần thua là hết chỗ để thua. Ba lần là biên an toàn; vượt quá nghĩa là có ai đó đổi đơn
+     * ngoài vòng đời này, và dừng lại bằng 409 tốt hơn quay vòng.
+     */
+    private static final int MAX_ATTEMPTS = 3;
+
     @Transactional
     public Outcome handle(UUID orderId) {
-        Order order = orders.findById(orderId)
-                .orElseThrow(() -> new ApiException(OrderingErrorCode.ORDER_NOT_FOUND, "Order not found"));
+        for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+            Order order = orders.findById(orderId)
+                    .orElseThrow(() -> new ApiException(OrderingErrorCode.ORDER_NOT_FOUND, "Order not found"));
 
-        if (order.status() == OrderStatus.PAID) {
-            log.info("Đơn {} đã PAID từ trước, bỏ qua xác nhận trùng", orderId);
-            return Outcome.ALREADY_PAID;
+            if (order.status() == OrderStatus.PAID) {
+                log.info("Đơn {} đã PAID từ trước, bỏ qua xác nhận trùng", orderId);
+                return Outcome.ALREADY_PAID;
+            }
+
+            if (order.status() != OrderStatus.AWAITING_PAYMENT) {
+                Outcome outcome = flagForReview(order);
+                if (outcome != null) {
+                    return outcome;
+                }
+                continue;
+            }
+
+            order.markPaid(clock.instant());
+            // Ghi có điều kiện: chỉ đổi khi đơn VẪN đang chờ tiền. Job hết hạn hoặc khách huỷ có thể
+            // vừa đóng nó giữa lúc ta đọc và lúc ta ghi — khi đó 0 dòng, và ta KHÔNG được bắn
+            // order.paid: ticketing sẽ phát vé cho một ghế đã nhả.
+            if (orders.updateStatus(order, OrderStatus.AWAITING_PAYMENT)) {
+                outbox.orderPaid(order);
+                return Outcome.PAID;
+            }
+            log.warn("Đơn {} đổi trạng thái giữa lúc đọc và ghi PAID (lần {}), đọc lại", orderId, attempt);
         }
-
-        if (order.status() != OrderStatus.AWAITING_PAYMENT) {
-            return flagForReview(order);
-        }
-
-        order.markPaid(clock.instant());
-        orders.updateStatus(order);
-        outbox.orderPaid(order);
-        return Outcome.PAID;
+        throw new ApiException(
+                OrderingErrorCode.ORDER_STATE_CONFLICT, "Order status kept changing during payment confirmation");
     }
 
     /**
@@ -91,13 +113,18 @@ public class ConfirmPaymentHandler {
      *
      * <p>Log ở mức ERROR chứ không WARN: đây là một khoản tiền có thật nằm trong tài khoản ta mà
      * khách chưa nhận được gì, và nó chỉ được giải quyết khi một con người nhìn thấy.
+     *
+     * @return kết quả cuối cùng, hoặc {@code null} nếu ghi có điều kiện thua cuộc đua và người gọi
+     *     phải đọc lại đơn rồi thử lại
      */
     private Outcome flagForReview(Order order) {
         // Đọc trạng thái cũ TRƯỚC khi đổi: sau lời gọi dưới đây nó đã là MANUAL_REVIEW, và một
         // dòng log nói "nhận tiền khi đang ở trạng thái MANUAL_REVIEW" thì không nói được gì.
         OrderStatus previous = order.status();
         if (order.flagManualReview(clock.instant(), "Tiền vào sau khi đơn đã " + previous)) {
-            orders.updateStatus(order);
+            if (!orders.updateStatus(order, previous)) {
+                return null;
+            }
             log.error(
                     "ĐỐI SOÁT TAY: đơn {} ({}) nhận tiền khi đang ở trạng thái {} — ghế đã nhả, không phát vé",
                     order.id(),

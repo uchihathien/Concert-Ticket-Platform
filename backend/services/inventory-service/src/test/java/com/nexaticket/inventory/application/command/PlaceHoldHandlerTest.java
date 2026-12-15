@@ -279,6 +279,39 @@ class PlaceHoldHandlerTest {
         }
 
         @Test
+        @DisplayName("Ba dòng MAX + MAX + 3 (int cũ quay vòng ra 1): bị trần từ chối, KHÔNG chạm khoá/ghế nào")
+        void tran_so_khong_qua_mat_tran() {
+            // Trước khi sửa: tổng int quay về 1 nên phép kiểm trần cho qua, rồi cả khu bị khoá hàng
+            // loạt trước khi rollback — một request nhỏ xíu làm nghẽn cả suất.
+            assertThatThrownBy(() -> handler.handle(command(
+                            List.of(),
+                            List.of(zone("A", Integer.MAX_VALUE), zone("B", Integer.MAX_VALUE), zone("C", 3)),
+                            List.of())))
+                    .isInstanceOfSatisfying(ApiException.class, e -> {
+                        assertThat(e.errorCode()).isEqualTo(InventoryErrorCode.HOLD_LIMIT_EXCEEDED);
+                        assertThat(e.getMessage()).contains("seated");
+                    });
+            verifyNoInteractions(seats, gate, holds);
+        }
+
+        @Test
+        @DisplayName("Vé đứng cùng khu MAX + MAX + 3: gộp bão hoà, bị trần từ chối trước khi cấp phát")
+        void tran_so_ve_dung_cung_khu() {
+            assertThatThrownBy(() -> handler.handle(command(
+                            List.of(),
+                            List.of(),
+                            List.of(
+                                    standing("GA", Integer.MAX_VALUE),
+                                    standing("GA", Integer.MAX_VALUE),
+                                    standing("GA", 3)))))
+                    .isInstanceOfSatisfying(ApiException.class, e -> {
+                        assertThat(e.errorCode()).isEqualTo(InventoryErrorCode.HOLD_LIMIT_EXCEEDED);
+                        assertThat(e.getMessage()).contains("standing");
+                    });
+            verifyNoInteractions(seats, gate, holds);
+        }
+
+        @Test
         @DisplayName("Dòng theo khu số lượng 0: dừng ở bước dựng domain, không chạm cổng nào")
         void dong_so_luong_khong() {
             assertThatThrownBy(() -> handler.handle(command(List.of(), List.of(), List.of(standing("GA", 0)))))

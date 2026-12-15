@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: UNLICENSED
 package com.nexaticket.aichatbox.domain.model;
 
+import com.nexaticket.kernel.refund.RefundPolicy;
 import java.time.Instant;
 import java.util.UUID;
 

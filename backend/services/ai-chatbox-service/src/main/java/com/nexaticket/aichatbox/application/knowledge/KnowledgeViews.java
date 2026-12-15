@@ -47,6 +47,8 @@ public final class KnowledgeViews {
      * @param refundAllowed sự kiện có nhận yêu cầu hoàn vé không
      * @param refundWindowHours số giờ kể từ lúc thanh toán còn được xin hoàn; 0 là không giới hạn
      */
+    public record RefundPolicyRow(boolean allowed, int windowHours) {}
+
     public record RulesRow(
             UUID eventId,
             String eventTitle,

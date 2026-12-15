@@ -5,6 +5,7 @@ import com.nexaticket.ordering.application.OrderingErrorCode;
 import com.nexaticket.ordering.domain.model.CheckoutSaga;
 import com.nexaticket.ordering.domain.model.Order;
 import com.nexaticket.ordering.domain.model.OrderStatus;
+import com.nexaticket.ordering.domain.model.SagaStatus;
 import com.nexaticket.ordering.domain.port.CheckoutSagaRepository;
 import com.nexaticket.ordering.domain.port.OrderRepository;
 import com.nexaticket.ordering.domain.port.OutboxPort;
@@ -73,7 +74,12 @@ public class OrderTransactions {
             throw new ApiException(
                     OrderingErrorCode.ORDER_NOT_OPEN, "Order is no longer awaiting payment: " + order.status());
         }
-        orders.updateStatus(order);
+        // Ghi có điều kiện: webhook có thể vừa chuyển đơn sang PAID giữa lúc ta đọc và lúc ta ghi.
+        // Ghi không điều kiện sẽ đè PAID về CANCELLED — khách mất vé trong khi tiền đã vào.
+        if (!orders.updateStatus(order, OrderStatus.AWAITING_PAYMENT)) {
+            OrderStatus actual = orders.findById(orderId).map(Order::status).orElse(null);
+            throw new ApiException(OrderingErrorCode.ORDER_NOT_OPEN, "Order is no longer awaiting payment: " + actual);
+        }
         outbox.orderClosed(order);
         return order;
     }
@@ -93,8 +99,8 @@ public class OrderTransactions {
     public List<UUID> closeExpired(Instant now, int batchSize) {
         List<UUID> closed = new ArrayList<>();
         for (Order order : orders.claimExpired(now, batchSize)) {
-            if (order.close(OrderStatus.EXPIRED, now, "Quá hạn chuyển khoản")) {
-                orders.updateStatus(order);
+            if (order.close(OrderStatus.EXPIRED, now, "Quá hạn chuyển khoản")
+                    && orders.updateStatus(order, OrderStatus.AWAITING_PAYMENT)) {
                 outbox.orderClosed(order);
                 closed.add(order.id());
             }
@@ -141,7 +147,14 @@ public class OrderTransactions {
             orders.attachPromotion(order.id(), promotion.promotionId());
         }
         saga.completed();
-        sagas.update(saga);
+        // Chốt có điều kiện: nếu job quét đã coi saga này là đã chết (STARTED quá hạn), chuyển nó
+        // sang COMPENSATION_PENDING và nhả ghế, thì tiến trình gốc đến muộn KHÔNG được ghi đơn lên
+        // trên ghế đã nhả. Ném ở đây làm transaction rollback — đơn không được lưu — và
+        // PlaceOrderHandler bù trừ lại (idempotent) rồi trả CHECKOUT_UNAVAILABLE cho khách.
+        if (!sagas.updateIfStatus(saga, SagaStatus.STARTED)) {
+            throw new IllegalStateException(
+                    "Saga " + saga.orderId() + " không còn ở STARTED: job quét đã nhận nó, không ghi đơn");
+        }
         outbox.orderCreated(order);
     }
 

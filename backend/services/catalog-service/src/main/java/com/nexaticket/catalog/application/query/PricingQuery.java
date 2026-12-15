@@ -17,6 +17,11 @@ import org.springframework.stereotype.Service;
  * Ranh giới ấy là điều làm cho giá không can thiệp được từ phía khách: request tạo đơn chỉ mang
  * {@code holdId}, không mang tiền.
  *
+ * <p><b>Chỉ báo giá cho sự kiện đang bán.</b> Sự kiện đã rút xuống hoặc đã huỷ nhận
+ * {@code EVENT_NOT_ON_SALE}; ordering coi mọi lỗi 4xx khác {@code PROMOTION_INVALID} là bước 3 thất
+ * bại và bù trừ — nhả chỗ, không ghi đơn. Đó là thứ làm cho nút "huỷ sự kiện" có hiệu lực ngay, chứ
+ * không phải sau khi một message tới được Inventory.
+ *
  * <p><b>Hoa hồng đến từ cấu hình nền tảng, không từ database.</b> Ở MVP mọi tổ chức chung một tỷ
  * lệ (custodial-funds.md §N1). Khi có hợp đồng riêng theo tổ chức thì chỗ đọc sẽ đổi, còn hợp đồng
  * với Ordering thì không — nó vẫn hỏi đúng một câu và nhận đúng hai con số.
@@ -65,10 +70,16 @@ public class PricingQuery {
                     com.nexaticket.platform.web.error.ErrorCode.Common.VALIDATION_FAILED,
                     "Tạm tính không được âm: " + subtotalVnd);
         }
+        if (!queries.sessionExists(eventSessionId)) {
+            throw new ApiException(CatalogErrorCode.SESSION_NOT_FOUND, "Event session not found");
+        }
+        if (!queries.sessionOnSale(eventSessionId)) {
+            // Chốt đồng bộ cho "huỷ/rút thì dừng bán". Message sang Inventory đi qua hàng đợi và có
+            // độ trễ; câu hỏi giá này thì không, và ordering hỏi nó trước khi ghi đơn. Kiểm TRƯỚC
+            // mã khuyến mãi: sự kiện đã huỷ thì không có mã nào hợp lệ để nói tới.
+            throw new ApiException(CatalogErrorCode.EVENT_NOT_ON_SALE, "Event is not on sale");
+        }
         if (promotionCode == null || promotionCode.isBlank()) {
-            if (!queries.sessionExists(eventSessionId)) {
-                throw new ApiException(CatalogErrorCode.SESSION_NOT_FOUND, "Event session not found");
-            }
             return new Pricing(properties.commissionBps(), 0L);
         }
         PromotionLookup.SessionOwner owner = promotions

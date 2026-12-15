@@ -112,6 +112,46 @@ class SettleReservationHandlerTest {
     }
 
     @Nested
+    @DisplayName("Hết hạn đặt chỗ (G2)")
+    class HetHan {
+
+        @Test
+        @DisplayName("Đặt chỗ quá hạn còn RESERVED: sang EXPIRED (không phải CANCELLED), nhả chỗ, bump version")
+        void het_han_lan_dau() {
+            givenReservation();
+            when(holds.updateReservationStatus(ORDER, "EXPIRED", NOW)).thenReturn(1);
+
+            assertThat(handler.expire(ORDER)).isTrue();
+
+            verify(seats).release(SEATS);
+            verify(sessions).bumpAvailabilityVersion(SESSION);
+            verify(holds, never()).updateReservationStatus(ORDER, "CANCELLED", NOW);
+        }
+
+        @Test
+        @DisplayName("Đã được chốt bán / huỷ trước đó (0 hàng): false, chỗ KHÔNG bị nhả — không nhả ghế đã bán")
+        void da_chot_thi_khong_nha() {
+            givenReservation();
+            when(holds.updateReservationStatus(ORDER, "EXPIRED", NOW)).thenReturn(0);
+
+            assertThat(handler.expire(ORDER)).isFalse();
+
+            verify(seats, never()).release(anyList());
+            verify(sessions, never()).bumpAvailabilityVersion(any());
+        }
+
+        @Test
+        @DisplayName("Không có đặt chỗ: false, không ném")
+        void khong_co_dat_cho() {
+            when(holds.findHoldIdByOrder(ORDER)).thenReturn(Optional.empty());
+
+            assertThat(handler.expire(ORDER)).isFalse();
+
+            verifyNoInteractions(seats);
+        }
+    }
+
+    @Nested
     @DisplayName("Bù trừ")
     class BuTru {
 

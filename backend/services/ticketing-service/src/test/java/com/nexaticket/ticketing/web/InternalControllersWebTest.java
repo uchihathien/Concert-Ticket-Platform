@@ -16,6 +16,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.nexaticket.platform.security.tenant.InternalApiFilter;
 import com.nexaticket.ticketing.application.CheckinAssignments;
 import com.nexaticket.ticketing.application.command.IssueTicketsHandler;
+import com.nexaticket.ticketing.application.query.OrderTicketSummaryQuery;
 import com.nexaticket.ticketing.domain.model.AssignmentWindow;
 import com.nexaticket.ticketing.interfaces.rest.InternalCheckinAssignmentController;
 import com.nexaticket.ticketing.interfaces.rest.InternalTicketController;
@@ -48,6 +49,35 @@ class InternalControllersWebTest extends WebSliceTest {
 
     @MockitoBean
     CheckinAssignments assignments;
+
+    @MockitoBean
+    OrderTicketSummaryQuery orderSummary;
+
+    @Nested
+    @DisplayName("Tóm tắt vé theo đơn (Ordering hỏi trước khi hoàn tiền)")
+    class TomTatVeTheoDon {
+
+        @Test
+        @DisplayName("Đúng bí mật: trả số vé còn hiệu lực / đã soát / đã thu hồi")
+        void tra_so_ve() throws Exception {
+            UUID orderId = UUID.randomUUID();
+            when(orderSummary.of(orderId)).thenReturn(new OrderTicketSummaryQuery.Summary(2, 1, 3));
+
+            mvc.perform(internal(get("/internal/tickets/orders/" + orderId + "/summary")))
+                    .andExpect(status().isOk())
+                    .andExpect(jsonPath("$.valid").value(2))
+                    .andExpect(jsonPath("$.checkedIn").value(1))
+                    .andExpect(jsonPath("$.revoked").value(3));
+        }
+
+        @Test
+        @DisplayName("Không mang bí mật: 404 và không tra cứu — số vé đã soát không lộ ra ngoài")
+        void khong_co_bi_mat() throws Exception {
+            mvc.perform(get("/internal/tickets/orders/" + UUID.randomUUID() + "/summary"))
+                    .andExpect(status().isNotFound());
+            verifyNoInteractions(orderSummary);
+        }
+    }
 
     @Nested
     @DisplayName("Bí mật dùng chung")

@@ -121,4 +121,12 @@ public interface CatalogQueries {
     Optional<CatalogViews.SeatMapImages> seatMapImages(UUID organizationId, UUID eventId);
 
     boolean sessionExists(UUID eventSessionId);
+
+    /**
+     * Suất này có đang được bán không — tức sự kiện của nó đang {@code PUBLISHED}.
+     *
+     * <p>Khác {@link #sessionExists}: một suất của sự kiện đã rút xuống hay đã huỷ vẫn tồn tại (vé
+     * đã bán vẫn phải soát được), nhưng không được nhận thêm đơn mới.
+     */
+    boolean sessionOnSale(UUID eventSessionId);
 }

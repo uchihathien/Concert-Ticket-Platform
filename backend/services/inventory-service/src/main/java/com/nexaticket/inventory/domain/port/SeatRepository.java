@@ -66,6 +66,14 @@ public interface SeatRepository {
     int markSold(List<UUID> seatIds);
 
     /**
+     * AVAILABLE → SOLD cho {@code userId}: giành lại ghế đã bị nhả của một đơn mà admin xác nhận tiền đã vào.
+     * Chỉ ghế đang AVAILABLE đổi được — ghế đã có người khác giữ/mua thì không bị đụng tới.
+     *
+     * @return số ghế thực sự giành lại được; người gọi so với số ghế cần và rollback nếu thiếu (all-or-nothing)
+     */
+    int reclaim(List<UUID> seatIds, UUID userId);
+
+    /**
      * Về AVAILABLE và <b>xoá holder_user_id</b>.
      *
      * <p>Dùng cho cả bốn đường nhả: hết hạn giữ chỗ, đơn hết hạn, huỷ đơn, hoàn tiền. Quên xoá

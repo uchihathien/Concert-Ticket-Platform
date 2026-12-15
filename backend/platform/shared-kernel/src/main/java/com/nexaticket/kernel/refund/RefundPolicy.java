@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: UNLICENSED
-package com.nexaticket.aichatbox.domain.model;
+package com.nexaticket.kernel.refund;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -42,7 +42,31 @@ public record RefundPolicy(boolean allowed, int windowHours) {
         /** Đã quá thời hạn kể từ lúc thanh toán. */
         WINDOW_PASSED,
         /** Đơn chưa thanh toán — không có gì để hoàn. */
-        NOT_PAID
+        NOT_PAID,
+        /** Suất diễn đã bắt đầu — chỉ {@link #evaluate(Instant, Instant, Instant)} trả giá trị này. */
+        SHOW_STARTED
+    }
+
+    /**
+     * Như {@link #evaluate(Instant, Instant)} nhưng thêm chốt <b>giờ diễn</b>: khi suất đã bắt đầu thì
+     * không còn nhận yêu cầu hoàn từ khách, bất kể chính sách đang cho phép hay cửa sổ kể từ lúc trả tiền
+     * còn mở. Vé của suất đã diễn không còn thứ gì để trả lại.
+     *
+     * <p>Thứ tự kiểm: các lý do "không có gì để hoàn / không nhận hoàn" đứng trước {@code SHOW_STARTED},
+     * để khách thấy đúng lý do gốc thay vì một lý do thời gian che mất nó.
+     *
+     * @param showStartsAt giờ bắt đầu suất diễn; {@code null} nghĩa là không biết (đơn cũ chưa có id sự
+     *     kiện) và chốt này được bỏ qua — chốt từ chối nên thiếu dữ liệu không được chặn oan
+     */
+    public Eligibility evaluate(Instant paidAt, Instant showStartsAt, Instant now) {
+        Eligibility base = evaluate(paidAt, now);
+        if (base != Eligibility.ELIGIBLE) {
+            return base;
+        }
+        if (showStartsAt != null && !now.isBefore(showStartsAt)) {
+            return Eligibility.SHOW_STARTED;
+        }
+        return Eligibility.ELIGIBLE;
     }
 
     /**

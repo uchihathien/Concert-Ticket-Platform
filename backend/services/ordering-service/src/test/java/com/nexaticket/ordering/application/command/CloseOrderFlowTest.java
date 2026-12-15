@@ -54,6 +54,8 @@ class CloseOrderFlowTest {
     @BeforeEach
     void setUp() {
         orders = mock(OrderRepository.class);
+        // Mặc định ghi có điều kiện thành công; test cuộc đua ghi đè từng trường hợp.
+        when(orders.updateStatus(any(), any())).thenReturn(true);
         outbox = mock(OutboxPort.class);
         payments = mock(PaymentPort.class);
         inventory = mock(InventoryPort.class);
@@ -90,7 +92,7 @@ class CloseOrderFlowTest {
 
             assertThat(order.status()).isEqualTo(OrderStatus.CANCELLED);
             assertThat(order.closedAt()).isEqualTo(NOW);
-            verify(orders).updateStatus(order);
+            verify(orders).updateStatus(order, OrderStatus.AWAITING_PAYMENT);
             verify(outbox).orderClosed(order);
             InOrder sequence = inOrder(payments, inventory);
             sequence.verify(payments).cancelIntent(order.id());
@@ -106,7 +108,7 @@ class CloseOrderFlowTest {
                     .satisfies(e -> assertThat(codeOf(e)).isEqualTo(OrderingErrorCode.ORDER_NOT_FOUND));
 
             assertThat(order.status()).isEqualTo(OrderStatus.AWAITING_PAYMENT);
-            verify(orders, never()).updateStatus(any());
+            verify(orders, never()).updateStatus(any(), any());
             verifyNoInteractions(outbox, payments, inventory);
         }
 
@@ -134,7 +136,23 @@ class CloseOrderFlowTest {
                     .satisfies(e -> assertThat(codeOf(e)).isEqualTo(OrderingErrorCode.ORDER_NOT_OPEN));
 
             assertThat(order.status()).isEqualTo(status);
-            verify(orders, never()).updateStatus(any());
+            verify(orders, never()).updateStatus(any(), any());
+            verifyNoInteractions(outbox, payments, inventory);
+        }
+
+        @Test
+        @DisplayName("Thua webhook: đọc AWAITING, ghi 0 dòng vì đơn vừa PAID → 409, KHÔNG bắn sự kiện, KHÔNG nhả ghế")
+        void huy_thua_webhook_thanh_toan() {
+            Order awaiting = stored(OrderFixtures.awaiting(owner));
+            when(orders.updateStatus(awaiting, OrderStatus.AWAITING_PAYMENT)).thenReturn(false);
+            // Lần đọc lại thấy đơn đã PAID — khách đã trả tiền, huỷ lúc này là mất vé.
+            Order paidNow = OrderFixtures.inStatus(OrderStatus.PAID, owner);
+            when(orders.findById(awaiting.id())).thenReturn(Optional.of(awaiting), Optional.of(paidNow));
+
+            assertThatThrownBy(() -> handler.cancel(awaiting.id(), owner))
+                    .satisfies(e -> assertThat(codeOf(e)).isEqualTo(OrderingErrorCode.ORDER_NOT_OPEN))
+                    .hasMessageContaining("PAID");
+
             verifyNoInteractions(outbox, payments, inventory);
         }
 
@@ -195,6 +213,24 @@ class CloseOrderFlowTest {
             verify(inventory).cancelReservation(expired.id());
             verify(inventory, never()).cancelReservation(raced.id());
             verify(payments, never()).cancelIntent(raced.id());
+        }
+
+        @Test
+        @DisplayName(
+                "Ghi có điều kiện thua webhook: đơn không vào danh sách đã đóng, không order.expired, không nhả ghế")
+        void ghi_thua_webhook_thi_bo_qua() {
+            Order lost = OrderFixtures.awaiting(UUID.randomUUID());
+            Order won = OrderFixtures.awaiting(UUID.randomUUID());
+            when(orders.claimExpired(NOW, 200)).thenReturn(List.of(lost, won));
+            when(orders.updateStatus(lost, OrderStatus.AWAITING_PAYMENT)).thenReturn(false);
+
+            assertThat(job.runOnce()).isEqualTo(1);
+
+            verify(outbox, never()).orderClosed(lost);
+            verify(outbox).orderClosed(won);
+            verify(inventory, never()).cancelReservation(lost.id());
+            verify(payments, never()).cancelIntent(lost.id());
+            verify(inventory).cancelReservation(won.id());
         }
 
         @Test

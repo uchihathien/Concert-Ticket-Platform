@@ -2,6 +2,7 @@
 package com.nexaticket.ordering.domain.port;
 
 import com.nexaticket.ordering.domain.model.Order;
+import com.nexaticket.ordering.domain.model.OrderStatus;
 import java.time.Instant;
 import java.util.Collection;
 import java.util.List;
@@ -38,7 +39,22 @@ public interface OrderRepository {
      */
     Map<UUID, String> statusesOf(Collection<UUID> orderIds);
 
-    void updateStatus(Order order);
+    /**
+     * Ghi trạng thái mới của đơn, <b>chỉ khi</b> đơn trong database vẫn đang ở {@code expected}.
+     *
+     * <p>Một câu {@code UPDATE ... WHERE id = ? AND status = ?} chứ không phải đọc-rồi-ghi: giữa
+     * lúc handler đọc đơn và lúc nó ghi, webhook thanh toán, khách bấm huỷ và job hết hạn đều có
+     * thể vừa đổi trạng thái đơn. Ghi không điều kiện nghĩa là bên ghi sau thắng — một đơn vừa
+     * PAID bị đè về EXPIRED, hoặc ngược lại — và order.paid đã bắn vẫn nằm trong outbox.
+     *
+     * <p>Không còn phương thức ghi trạng thái nào không có điều kiện: đó là chủ ý, để không ai
+     * quay lại cách ghi cũ mà không thấy.
+     *
+     * @param expected trạng thái đơn phải đang có trong database, thường là trạng thái lúc đọc
+     * @return {@code true} nếu đúng một dòng được đổi; {@code false} nếu có người đổi trạng thái
+     *     trước — người gọi phải đọc lại đơn và rẽ nhánh, tuyệt đối không phát sự kiện outbox
+     */
+    boolean updateStatus(Order order, OrderStatus expected);
 
     void attachPaymentReference(UUID orderId, String paymentReference);
 

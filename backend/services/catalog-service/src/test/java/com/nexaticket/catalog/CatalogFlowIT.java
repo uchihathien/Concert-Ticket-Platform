@@ -2,12 +2,16 @@
 package com.nexaticket.catalog;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.nexaticket.catalog.application.CatalogErrorCode;
+import com.nexaticket.catalog.application.query.PricingQuery;
 import com.nexaticket.catalog.support.CatalogTestBase;
+import com.nexaticket.platform.web.error.ApiException;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.List;
@@ -34,6 +38,9 @@ class CatalogFlowIT extends CatalogTestBase {
 
     @Autowired
     ObjectMapper json;
+
+    @Autowired
+    PricingQuery pricing;
 
     @Test
     @DisplayName("dựng sự kiện, publish, khách thấy — và outbox có message cho Inventory")
@@ -309,6 +316,91 @@ class CatalogFlowIT extends CatalogTestBase {
         assertThat(jdbc.queryForObject(
                         "SELECT count(*) FROM ticket_types WHERE event_session_id = ?", Integer.class, sessionId))
                 .isEqualTo(1);
+    }
+
+    @Test
+    @DisplayName("rút xuống rồi bán lại: báo giá bị từ chối khi đang rút, outbox có message dừng bán cho suất")
+    void rut_xuong_dung_ban_roi_ban_lai() throws Exception {
+        UUID venueId = createVenue("Nhà hát", "Hà Nội");
+        createZone(venueId, "A", "Khu A", 5, 5);
+        UUID eventId = createEvent(venueId, "Sự kiện dừng bán", "su-kien-dung-ban");
+        JsonNode withSession = createSession(eventId);
+        UUID sessionId =
+                UUID.fromString(withSession.path("sessions").get(0).path("id").asText());
+        UUID zoneId = UUID.fromString(
+                withSession.path("venue").path("zones").get(0).path("id").asText());
+        createTicketType(eventId, sessionId, zoneId, "Hạng A", 500_000);
+        publish(eventId);
+        assertThat(pricing.resolve(sessionId, null, 500_000).discountVnd()).isZero();
+
+        mockMvc.perform(post("/v1/organizations/" + ORG + "/events/" + eventId + "/unpublish")
+                        .header("Authorization", BEARER))
+                .andExpect(res -> assertThat(res.getResponse().getStatus()).isEqualTo(200));
+
+        // Chốt đồng bộ: ordering hỏi giá trước khi ghi đơn, và câu trả lời bây giờ là "không bán".
+        assertThatThrownBy(() -> pricing.resolve(sessionId, null, 500_000))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.errorCode())
+                        .isEqualTo(CatalogErrorCode.EVENT_NOT_ON_SALE));
+
+        // Chốt bất đồng bộ: Inventory được báo đóng cửa giữ chỗ của đúng suất này.
+        List<String> halts = jdbc.queryForList(
+                "SELECT payload::text FROM outbox WHERE event_type = 'session.sales_halted' AND aggregate_id = ?",
+                String.class,
+                sessionId);
+        assertThat(halts).hasSize(1);
+        JsonNode halt = json.readTree(halts.get(0));
+        assertThat(halt.path("eventSessionId").asText()).isEqualTo(sessionId.toString());
+        assertThat(halt.path("reason").asText()).isEqualTo("UNPUBLISHED");
+        Instant haltedAt = Instant.parse(halt.path("haltedAt").asText());
+
+        publish(eventId);
+
+        // Bán lại: báo giá được, và message publish mới mang mốc MỚI HƠN mốc dừng — đó là thứ
+        // Inventory dựa vào để mở cửa lại, bất kể hai message tới nơi theo thứ tự nào.
+        assertThat(pricing.resolve(sessionId, null, 500_000).discountVnd()).isZero();
+        List<String> published = jdbc.queryForList(
+                """
+                SELECT payload::text FROM outbox
+                 WHERE event_type = 'session.published' AND aggregate_id = ?
+                 ORDER BY seq
+                """,
+                String.class,
+                sessionId);
+        assertThat(published).hasSize(2);
+        Instant republishedAt = Instant.parse(
+                json.readTree(published.get(1)).path("publishedAt").asText());
+        assertThat(republishedAt).isAfterOrEqualTo(haltedAt);
+    }
+
+    @Test
+    @DisplayName("huỷ sự kiện đang bán: báo giá bị từ chối, outbox có message dừng bán lý do CANCELLED")
+    void huy_dung_ban() throws Exception {
+        UUID venueId = createVenue("Nhà hát", "Hà Nội");
+        createZone(venueId, "A", "Khu A", 5, 5);
+        UUID eventId = createEvent(venueId, "Sự kiện bị huỷ", "su-kien-bi-huy");
+        JsonNode withSession = createSession(eventId);
+        UUID sessionId =
+                UUID.fromString(withSession.path("sessions").get(0).path("id").asText());
+        UUID zoneId = UUID.fromString(
+                withSession.path("venue").path("zones").get(0).path("id").asText());
+        createTicketType(eventId, sessionId, zoneId, "Hạng A", 500_000);
+        publish(eventId);
+
+        mockMvc.perform(post("/v1/organizations/" + ORG + "/events/" + eventId + "/cancel")
+                        .header("Authorization", BEARER))
+                .andExpect(res -> assertThat(res.getResponse().getStatus()).isEqualTo(200));
+
+        assertThatThrownBy(() -> pricing.resolve(sessionId, null, 500_000))
+                .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.errorCode())
+                        .isEqualTo(CatalogErrorCode.EVENT_NOT_ON_SALE));
+        assertThat(jdbc.queryForList(
+                        """
+                        SELECT payload->>'reason' FROM outbox
+                         WHERE event_type = 'session.sales_halted' AND aggregate_id = ?
+                        """,
+                        String.class,
+                        sessionId))
+                .containsExactly("CANCELLED");
     }
 
     // --- gọi API -----------------------------------------------------------

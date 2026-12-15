@@ -42,6 +42,29 @@ public class RecordPaymentHandler {
      */
     @Transactional
     public UUID handle(Command command) {
+        return post(command, AccountCode.CASH_ESCROW, "PAYMENT_CONFIRMED");
+    }
+
+    /**
+     * Đơn được công nhận đã trả nhờ một khoản <b>tiền treo</b> mà admin xác nhận. Tiền đã nằm trong sổ từ lúc vào
+     * (Nợ 1010 / Có 2030 ở {@code RecordSuspenseReceiptHandler}), nên bút toán N1 ở đây ghi Nợ <b>2030</b> chứ
+     * không phải Nợ 1010 — Nợ 1010 lần nữa là đếm tiền mặt hai lần.
+     *
+     * <pre>
+     *   Nợ  2030 Tài khoản treo              3.000.000
+     *       Có  2011 Phải trả tổ chức (giữ)          2.850.000
+     *       Có  4010 Doanh thu hoa hồng                150.000
+     * </pre>
+     *
+     * <p>Cùng khoá {@code order:<id>} với {@link #handle}: một đơn chỉ có đúng một bút toán N1, dù nó tới bằng
+     * đường nào — nên {@code order.paid} giao lại không ghi thêm, và hai đường không thể cùng ghi.
+     */
+    @Transactional
+    public UUID handleFromSuspense(Command command) {
+        return post(command, AccountCode.SUSPENSE, "PAYMENT_CONFIRMED_FROM_SUSPENSE");
+    }
+
+    private UUID post(Command command, AccountCode debitAccount, String entryType) {
         // Consumer retry là chuyện thường ngày; ghi lại lần hai phải là no-op.
         var existing = ledger.findByIdempotencyKey(command.idempotencyKey());
         if (existing.isPresent()) {
@@ -53,14 +76,14 @@ public class RecordPaymentHandler {
         Money organizerShare = gross.minus(commission);
 
         JournalEntry.Builder builder = JournalEntry.builder()
-                .entryType("PAYMENT_CONFIRMED")
+                .entryType(entryType)
                 .occurredAt(command.occurredAt())
                 .source(JournalEntry.SourceRef.payment(command.paymentAttemptId()))
                 .organizationId(command.organizationId())
                 .idempotencyKey(command.idempotencyKey())
                 .memo(command.memo())
                 .createdBy("ledger-service")
-                .debit(ledger.platformAccountId(AccountCode.CASH_ESCROW), gross);
+                .debit(ledger.platformAccountId(debitAccount), gross);
 
         // Hai dòng có, mỗi dòng có thể bằng 0 — và định khoản 0 đồng bị JournalEntry từ chối:
         // hoa hồng 0% hợp lệ (sự kiện phi lợi nhuận), và 100% cũng hợp lệ (ck_commission_bps cho

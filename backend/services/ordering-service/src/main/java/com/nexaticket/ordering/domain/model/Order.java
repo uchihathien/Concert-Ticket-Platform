@@ -221,6 +221,33 @@ public final class Order {
     }
 
     /**
+     * Đưa đơn vào đối soát tay vì một khoản tiền <b>không khớp</b> với nó (đến thiếu, hoặc đến muộn).
+     *
+     * <p>Khác {@link #flagManualReview} ở đúng một điểm: nhận cả đơn <b>đang chờ tiền</b>. Một khoản
+     * trả thiếu rơi vào đơn còn AWAITING_PAYMENT, và để đơn nằm nguyên ở đó nghĩa là nền tảng đang
+     * giữ tiền của khách trong khi đơn vẫn hiện "chờ thanh toán" và sắp bị job hết hạn đóng như thể
+     * chưa có gì xảy ra.
+     *
+     * <p>Không bao giờ sang PAID, không đặt {@code paidAt} — cùng lý do với {@link #flagManualReview}.
+     *
+     * @return true nếu lần gọi này thực sự đổi trạng thái; false nếu đơn đã ở MANUAL_REVIEW
+     * @throws IllegalStateException nếu đơn đã PAID hoặc REFUNDED: trạng thái đó đã đúng với số tiền
+     *     đã nhận, và đẩy nó sang MANUAL_REVIEW sẽ cắt ngang việc phát vé hoặc hoàn tiền đang chạy
+     */
+    public boolean holdForManualReview(Instant now, String note) {
+        if (status == OrderStatus.MANUAL_REVIEW) {
+            return false;
+        }
+        if (status == OrderStatus.PAID || status == OrderStatus.REFUNDED) {
+            throw new IllegalStateException("Đơn ở trạng thái " + status + " không được chuyển sang đối soát tay");
+        }
+        status = OrderStatus.MANUAL_REVIEW;
+        closedAt = now;
+        closeReason = note;
+        return true;
+    }
+
+    /**
      * Đóng đơn chưa thanh toán.
      *
      * @return true nếu lần gọi này thực sự đóng đơn; false nếu đơn đã đóng hoặc đã PAID
@@ -239,6 +266,82 @@ public final class Order {
         closedAt = now;
         closeReason = note;
         return true;
+    }
+
+    // --- Hoàn tiền và giải quyết tiền treo (V0104) ---
+
+    private Instant refundedAt;
+    private String refundReason;
+    private UUID resolvedUnmatchedId;
+
+    /** Gắn lại các cột V0104 khi dựng từ database; tách khỏi {@code rehydrate} để không phình chữ ký đó. */
+    public Order withRefundState(Instant refundedAt, String refundReason, UUID resolvedUnmatchedId) {
+        this.refundedAt = refundedAt;
+        this.refundReason = refundReason;
+        this.resolvedUnmatchedId = resolvedUnmatchedId;
+        return this;
+    }
+
+    /**
+     * Hoàn tiền: {@code PAID → REFUNDED} (đơn đã phát vé), hoặc {@code MANUAL_REVIEW → REFUNDED} (tiền vào
+     * một đơn đã đóng, trả lại mà chưa từng phát vé).
+     *
+     * <p>{@code paidAt} <b>được giữ nguyên</b>: mốc đó đã đi vào sổ cái, và bút toán hoàn tiền tham chiếu
+     * tới nó. Chỉ {@code ck_unpaid_has_no_paid_at} ràng các trạng thái chưa từng được công nhận là đã trả.
+     *
+     * @return true nếu lần gọi này thực sự đổi trạng thái; false nếu đơn đã REFUNDED (gọi lặp)
+     * @throws IllegalStateException nếu đơn đang chờ tiền hoặc đã đóng không kèm tiền — không có gì để hoàn
+     */
+    public boolean markRefunded(Instant now, String reason) {
+        if (status == OrderStatus.REFUNDED) {
+            return false;
+        }
+        if (status != OrderStatus.PAID && status != OrderStatus.MANUAL_REVIEW) {
+            throw new IllegalStateException("Không thể hoàn tiền đơn ở trạng thái " + status);
+        }
+        status = OrderStatus.REFUNDED;
+        refundedAt = now;
+        refundReason = reason;
+        return true;
+    }
+
+    /**
+     * Admin xác nhận một khoản tiền treo <b>đúng là tiền của đơn này</b>: {@code MANUAL_REVIEW / EXPIRED /
+     * CANCELLED → PAID}. Người gọi đã giữ lại được ghế (Inventory) và đã kiểm số tiền khớp tổng đơn.
+     *
+     * <p>Đặt {@code paidAt} = lúc giải quyết, không phải lúc tiền thật vào: mốc trả tiền đi vào sổ cái và
+     * vào hạn giữ tiền của tổ chức, và đơn chỉ thực sự "được công nhận đã trả" từ lúc này. Ghi nhớ id khoản
+     * treo để sổ cái ghi nợ 2030 thay vì 1010 (tiền đã nằm trong sổ từ lúc vào).
+     *
+     * @return true nếu lần gọi này thực sự đổi trạng thái; false nếu đơn đã PAID bởi chính khoản treo này
+     * @throws IllegalStateException nếu đơn ở trạng thái khác, hoặc đã PAID bằng thứ khác
+     */
+    public boolean markPaidFromSuspense(Instant now, UUID unmatchedPaymentId) {
+        if (status == OrderStatus.PAID && unmatchedPaymentId.equals(resolvedUnmatchedId)) {
+            return false;
+        }
+        if (status != OrderStatus.MANUAL_REVIEW && status != OrderStatus.EXPIRED && status != OrderStatus.CANCELLED) {
+            throw new IllegalStateException("Không thể xác nhận khoản tiền treo cho đơn ở trạng thái " + status);
+        }
+        status = OrderStatus.PAID;
+        paidAt = now;
+        closedAt = null;
+        closeReason = null;
+        resolvedUnmatchedId = unmatchedPaymentId;
+        return true;
+    }
+
+    public Instant refundedAt() {
+        return refundedAt;
+    }
+
+    public String refundReason() {
+        return refundReason;
+    }
+
+    /** Khoản tiền treo đã được dùng để công nhận đơn này đã trả; null với đơn trả bình thường. */
+    public UUID resolvedUnmatchedId() {
+        return resolvedUnmatchedId;
     }
 
     public UUID id() {

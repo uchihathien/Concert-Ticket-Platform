@@ -77,6 +77,29 @@ public class InventoryHttpAdapter implements InventoryPort {
         }
     }
 
+    @Override
+    public void reclaimReservation(UUID orderId) {
+        try {
+            client.post()
+                    .uri("/internal/reservations/{orderId}/reclaim", orderId)
+                    .exchange((request, response) -> {
+                        HttpStatusCode status = response.getStatusCode();
+                        if (status.is4xxClientError()) {
+                            throw new SeatsUnavailableException(
+                                    errorCodeOf(response), "Inventory không giành lại được ghế");
+                        }
+                        if (!status.is2xxSuccessful()) {
+                            throw new RemoteCallException(SERVICE, "Inventory trả " + status, null);
+                        }
+                        return null;
+                    });
+        } catch (SeatsUnavailableException | RemoteCallException e) {
+            throw e;
+        } catch (RuntimeException e) {
+            throw new RemoteCallException(SERVICE, "Không giành lại được ghế của đơn " + orderId, e);
+        }
+    }
+
     /** Mã lỗi nghiệp vụ nằm trong body RFC 7807; đọc không ra thì coi như ghế đã bị lấy. */
     private static String errorCodeOf(RestClient.RequestHeadersSpec.ConvertibleClientHttpResponse response) {
         try {

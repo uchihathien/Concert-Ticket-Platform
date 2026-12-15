@@ -32,42 +32,66 @@ public record HoldRequest(List<UUID> seatIds, List<SeatedZoneRequest> seatedZone
         standing = mergeByZone(standing == null ? List.of() : standing);
     }
 
-    /** Gộp hai dòng cùng zone thành một — cùng lý do với vé đứng bên dưới. */
+    /**
+     * Gộp hai dòng cùng zone thành một — cùng lý do với vé đứng bên dưới.
+     *
+     * <p>Cộng bằng {@code long} rồi <b>bão hoà</b> ở {@link Integer#MAX_VALUE}. Bản cũ dùng
+     * {@code summingInt}, và {@code int} quay vòng im lặng: {@code MAX + MAX + 3} ra {@code 1} — một
+     * yêu cầu khổng lồ trông như "1 vé", qua mặt phép kiểm trần rồi mới nổ ở bước khoá hàng loạt ghế.
+     * Bão hoà giữ đúng ý nghĩa "quá nhiều": giá trị đủ lớn để bị trần từ chối bằng lỗi nghiệp vụ
+     * thay vì một {@link IllegalArgumentException} (thành 500) hay một số âm.
+     */
     private static List<SeatedZoneRequest> mergeSeatedByZone(List<SeatedZoneRequest> raw) {
-        Map<String, Integer> byZone = raw.stream()
+        Map<String, Long> byZone = raw.stream()
                 .collect(Collectors.groupingBy(
                         SeatedZoneRequest::zoneCode,
                         java.util.LinkedHashMap::new,
-                        Collectors.summingInt(SeatedZoneRequest::quantity)));
+                        Collectors.reducing(0L, line -> (long) line.quantity(), (a, b) -> Math.addExact(a, b))));
         return byZone.entrySet().stream()
-                .map(e -> new SeatedZoneRequest(e.getKey(), e.getValue()))
+                .map(e -> new SeatedZoneRequest(e.getKey(), saturate(e.getValue())))
                 .toList();
     }
 
     /** Gộp hai dòng cùng zone thành một — nếu không, trần sẽ đếm đúng nhưng cấp phát chạy hai lượt. */
     private static List<StandingRequest> mergeByZone(List<StandingRequest> raw) {
-        Map<String, Integer> byZone = raw.stream()
+        Map<String, Long> byZone = raw.stream()
                 .collect(Collectors.groupingBy(
                         StandingRequest::zoneCode,
                         java.util.LinkedHashMap::new,
-                        Collectors.summingInt(StandingRequest::quantity)));
+                        Collectors.reducing(0L, line -> (long) line.quantity(), (a, b) -> Math.addExact(a, b))));
         return byZone.entrySet().stream()
-                .map(e -> new StandingRequest(e.getKey(), e.getValue()))
+                .map(e -> new StandingRequest(e.getKey(), saturate(e.getValue())))
                 .toList();
     }
 
-    /** Cả hai đường vé ngồi cộng lại — đây là con số trần {@code maxSeatedPerHold} nói tới. */
-    public int seatedCount() {
-        return seatIds.size()
-                + seatedZones.stream().mapToInt(SeatedZoneRequest::quantity).sum();
+    private static int saturate(long value) {
+        return (int) Math.min(value, Integer.MAX_VALUE);
     }
 
-    public int standingCount() {
-        return standing.stream().mapToInt(StandingRequest::quantity).sum();
+    /**
+     * Cả hai đường vé ngồi cộng lại — đây là con số trần {@code maxSeatedPerHold} nói tới.
+     *
+     * <p>Trả {@code long}: mỗi dòng đã tới {@link Integer#MAX_VALUE} thì tổng vài dòng tràn
+     * {@code int}, và tràn là cách duy nhất để một request khổng lồ chui qua phép so với trần.
+     */
+    public long seatedCount() {
+        long total = seatIds.size();
+        for (SeatedZoneRequest zone : seatedZones) {
+            total = Math.addExact(total, zone.quantity());
+        }
+        return total;
     }
 
-    public int totalUnits() {
-        return seatedCount() + standingCount();
+    public long standingCount() {
+        long total = 0;
+        for (StandingRequest line : standing) {
+            total = Math.addExact(total, line.quantity());
+        }
+        return total;
+    }
+
+    public long totalUnits() {
+        return Math.addExact(seatedCount(), standingCount());
     }
 
     /** Có ghế nào khách chỉ đích danh không — tức có phải đi qua cổng Redis không. */

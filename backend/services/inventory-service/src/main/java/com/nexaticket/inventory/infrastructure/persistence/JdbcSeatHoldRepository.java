@@ -109,15 +109,30 @@ public class JdbcSeatHoldRepository implements SeatHoldRepository {
     }
 
     @Override
-    public void createReservation(UUID orderId, UUID holdId, UUID eventSessionId) {
+    public void createReservation(UUID orderId, UUID holdId, UUID eventSessionId, Instant expiresAt) {
         jdbc.update(
                 """
-                INSERT INTO seat_reservations (order_id, hold_id, event_session_id, status)
-                VALUES (?, ?, ?, 'RESERVED')
+                INSERT INTO seat_reservations (order_id, hold_id, event_session_id, status, expires_at)
+                VALUES (?, ?, ?, 'RESERVED', ?)
                 """,
                 orderId,
                 holdId,
-                eventSessionId);
+                eventSessionId,
+                Timestamp.from(expiresAt));
+    }
+
+    @Override
+    public List<UUID> findExpiredReservations(Instant now, int batchSize) {
+        return jdbc.query(
+                """
+                SELECT order_id FROM seat_reservations
+                 WHERE status = 'RESERVED' AND expires_at <= ?
+                 ORDER BY expires_at
+                 LIMIT ?
+                """,
+                (rs, i) -> rs.getObject("order_id", UUID.class),
+                Timestamp.from(now),
+                batchSize);
     }
 
     @Override
@@ -127,6 +142,32 @@ public class JdbcSeatHoldRepository implements SeatHoldRepository {
                         "SELECT hold_id FROM seat_reservations WHERE order_id = ?",
                         (rs, i) -> rs.getObject("hold_id", UUID.class),
                         orderId)
+                .stream()
+                .findFirst();
+    }
+
+    @Override
+    public int transitionReservation(UUID orderId, java.util.List<String> from, String to, Instant at) {
+        // WHERE status = ANY(?) là chốt idempotency và chống đua: hai lần hoàn / hai lần giành lại cùng lúc thì
+        // đúng một bên đổi được trạng thái, bên kia nhận 0 hàng và dừng.
+        return jdbc.update(con -> {
+            var ps = con.prepareStatement(
+                    """
+                            UPDATE seat_reservations SET status = ?, settled_at = ?
+                             WHERE order_id = ? AND status = ANY(?)
+                            """);
+            ps.setString(1, to);
+            ps.setTimestamp(2, Timestamp.from(at));
+            ps.setObject(3, orderId);
+            ps.setArray(4, con.createArrayOf("text", from.toArray()));
+            return ps;
+        });
+    }
+
+    @Override
+    public Optional<String> findReservationStatus(UUID orderId) {
+        return jdbc
+                .queryForList("SELECT status FROM seat_reservations WHERE order_id = ?", String.class, orderId)
                 .stream()
                 .findFirst();
     }

@@ -20,9 +20,27 @@ import org.springframework.stereotype.Component;
 public class PaymentSchedulers {
 
     private final ExpireIntentsJob expireIntents;
+    private final com.nexaticket.payment.application.command.ReconcilePaymentsJob reconcilePayments;
 
-    public PaymentSchedulers(ExpireIntentsJob expireIntents) {
+    public PaymentSchedulers(
+            ExpireIntentsJob expireIntents,
+            com.nexaticket.payment.application.command.ReconcilePaymentsJob reconcilePayments) {
         this.expireIntents = expireIntents;
+        this.reconcilePayments = reconcilePayments;
+    }
+
+    /**
+     * Đối soát với payOS: bắt tiền mà webhook không mang về được (xem {@code ReconcilePaymentsJob}).
+     *
+     * <p>Thưa hơn job đóng intent vì mỗi lượt là lời gọi mạng thật sang payOS, và bị chặn bằng khoá
+     * thuê nên nhiều instance không nhân số lời gọi lên. {@code initialDelay} để service vừa khởi động
+     * xong chưa kịp ổn định kết nối thì không bắt đầu gọi ra ngoài ngay.
+     */
+    @Scheduled(
+            fixedDelayString = "${nexaticket.payment.workers.reconcile-interval:5m}",
+            initialDelayString = "${nexaticket.payment.workers.reconcile-initial-delay:1m}")
+    public void reconcilePayments() {
+        reconcilePayments.runOnce();
     }
 
     /**

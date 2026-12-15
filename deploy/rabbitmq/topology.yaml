@@ -54,11 +54,28 @@ queues:
   - name: ordering.payment.confirmed
     exchange: nexaticket.payment
     routing_key: payment.confirmed
+  # Tiền vào mà KHÔNG thành vé (trả muộn, trả thiếu, mã đơn lạ, chuyển lần hai). Khác hai queue trên,
+  # queue này CÓ người phát: payment-service ghi unmatched_payments và phát payment.unmatched trong
+  # cùng một transaction (outbox). Sổ cái nghe để treo khoản tiền vào tài khoản 2030 — thiếu consumer
+  # này thì tiền nằm trong ngân hàng mà sổ cái không biết. TUẦN TỰ (ADR-1009 §4).
+  - name: ledger.payment.unmatched
+    exchange: nexaticket.payment
+    routing_key: payment.unmatched
+    consumers: 1
 
   # --- G1: publish sự kiện. Inventory dựng tồn kho từ danh sách chỗ trong message ---
   - name: inventory.catalog.session-published
     exchange: nexaticket.catalog
     routing_key: session.published
+
+  # Rút xuống / huỷ sự kiện: Inventory đóng cửa giữ chỗ của suất, không đụng ghế nào. Queue RIÊNG
+  # chứ không gộp vào queue trên: message publish mang hàng nghìn ghế và có thể mất vài giây để
+  # dựng, còn lệnh dừng bán thì phải có hiệu lực ngay — xếp sau một lần dựng tồn kho là vé của sự
+  # kiện đã huỷ vẫn bán thêm đúng bấy nhiêu giây. Hai queue không giữ thứ tự cho nhau, và không
+  # cần: mỗi message mang mốc của Catalog, mốc mới hơn thắng (V0104__session_sales_gate.sql).
+  - name: inventory.catalog.session-sales-halted
+    exchange: nexaticket.catalog
+    routing_key: session.sales_halted
 
   # --- G3+: đơn đã trả tiền, nhiều consumer độc lập trên cùng sự kiện ---
   - name: inventory.ordering.paid
@@ -102,6 +119,47 @@ queues:
   - name: analytics.ordering.all
     exchange: nexaticket.ordering
     routing_key: "#"
+
+  # --- Hoàn tiền & giải quyết tiền treo (epic hoàn tiền) ---
+  #
+  # order.refunded: đơn ĐÃ PAID được hoàn (admin duyệt yêu cầu của khách hoặc hoàn chủ động). Năm bên
+  # nghe, mỗi bên một queue riêng để một bên chậm/hỏng không chặn bốn bên kia.
+  - name: ticketing.ordering.refunded     # thu hồi vé còn VALID (vé CHECKED_IN giữ nguyên)
+    exchange: nexaticket.ordering
+    routing_key: order.refunded
+  - name: inventory.ordering.refunded     # nhả ghế đã bán; idempotent
+    exchange: nexaticket.ordering
+    routing_key: order.refunded
+  # Cùng queue với order.refunded: tiền vào một đơn MANUAL_REVIEW rồi bị hoàn. Đơn đó chưa từng PAID
+  # nên chỉ cần nhả ghế (ghế có thể đã được giành lại nếu admin từng thử "xác nhận đã thu").
+  - name: inventory.ordering.refunded
+    exchange: nexaticket.ordering
+    routing_key: order.review-refunded
+  - name: payment.ordering.refunded       # tạo lệnh chuyển khoản hoàn PENDING_TRANSFER
+    exchange: nexaticket.ordering
+    routing_key: order.refunded
+  - name: ledger.ordering.refunded        # đảo bút toán N1 vào 2020. TUẦN TỰ (ADR-1009 §4)
+    exchange: nexaticket.ordering
+    routing_key: order.refunded
+    consumers: 1
+  - name: notification.ordering.refunded  # thư "đã duyệt hoàn tiền"
+    exchange: nexaticket.ordering
+    routing_key: order.refunded
+  - name: notification.ordering.refund-rejected  # thư "yêu cầu hoàn tiền bị từ chối" kèm lý do
+    exchange: nexaticket.ordering
+    routing_key: order.refund-rejected
+
+  # Admin giải quyết khoản tiền treo. Sổ cái chỉ hành động với quyết định REFUND (Nợ 2030 / Có 2020);
+  # CONFIRM_PAID đã được hạch toán qua order.paid (kèm unmatchedPaymentId), REJECT không hạch toán.
+  - name: ledger.payment.unmatched-resolved
+    exchange: nexaticket.payment
+    routing_key: payment.unmatched-resolved
+    consumers: 1
+  # Admin xác nhận đã chuyển khoản hoàn cho khách: Nợ 2020 / Có 1010.
+  - name: ledger.payment.refund-transferred
+    exchange: nexaticket.payment
+    routing_key: payment.refund-transferred
+    consumers: 1
 
   # Thư "vé đã check-in". ticketing chỉ phát sự kiện này ở lần vào ĐẦU TIÊN của mỗi vé; ra ngoài
   # và vào lại không phát gì, nên queue này không bao giờ thấy quá một message cho một vé.

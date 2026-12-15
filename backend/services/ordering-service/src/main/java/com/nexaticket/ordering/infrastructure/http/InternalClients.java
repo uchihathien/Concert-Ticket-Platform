@@ -64,4 +64,27 @@ public class InternalClients {
     public void setPaymentUrl(String paymentUrl) {
         this.paymentUrl = paymentUrl;
     }
+
+    // --- Hoàn tiền (V0104): vé đã soát chưa, và chính sách hoàn vé của sự kiện ---
+
+    private String ticketingUrl = "http://localhost:8097";
+    private String aiChatboxUrl = "http://localhost:8101";
+
+    @Bean
+    public RestClient ticketingClient(OrderingProperties properties, RestClient.Builder builder) {
+        return build(builder, ticketingUrl, properties.remoteTimeout());
+    }
+
+    @Bean
+    public RestClient aiChatboxClient(OrderingProperties properties, RestClient.Builder builder) {
+        return build(builder, aiChatboxUrl, properties.remoteTimeout());
+    }
+
+    public void setTicketingUrl(String ticketingUrl) {
+        this.ticketingUrl = ticketingUrl;
+    }
+
+    public void setAiChatboxUrl(String aiChatboxUrl) {
+        this.aiChatboxUrl = aiChatboxUrl;
+    }
 }

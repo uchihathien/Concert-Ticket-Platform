@@ -158,15 +158,63 @@ public class FakePayos {
     public static class FakeOrdering implements OrderingPort {
 
         public final List<UUID> confirmed = new ArrayList<>();
+
+        /** Các đơn payment-service đã xin đưa vào đối soát tay, theo thứ tự. */
+        public final List<UUID> flagged = new ArrayList<>();
+
         public boolean unavailable;
 
         /** Ép Ordering trả lời "đơn đã đóng, tiền vào muộn" — nhánh MANUAL_REVIEW. */
         public boolean orderAlreadyClosed;
 
+        /** Các lần giải quyết tiền treo Ordering đã nhận, dạng "CONFIRM:orderId" / "REFUND:orderId". */
+        public final List<String> resolved = new ArrayList<>();
+
+        /** Mã nghiệp vụ Ordering dùng để từ chối dứt khoát việc giải quyết; null = chấp nhận. */
+        public String rejectResolveWith;
+
+        /** Bật để mọi lời gọi giải quyết ném OrderingUnavailableException (chưa biết kết cục). */
+        public boolean resolveUnavailable;
+
         public void reset() {
             confirmed.clear();
+            flagged.clear();
+            resolved.clear();
             unavailable = false;
             orderAlreadyClosed = false;
+            rejectResolveWith = null;
+            resolveUnavailable = false;
+        }
+
+        @Override
+        public SuspenseResolution confirmResolved(UUID orderId, UUID unmatchedPaymentId, long amountVnd) {
+            return resolveFake("CONFIRM:" + orderId);
+        }
+
+        @Override
+        public SuspenseResolution refundResolved(UUID orderId, UUID unmatchedPaymentId, String reason) {
+            return resolveFake("REFUND:" + orderId);
+        }
+
+        private SuspenseResolution resolveFake(String entry) {
+            if (resolveUnavailable) {
+                throw new OrderingUnavailableException("Ordering không phản hồi (giả lập)", null);
+            }
+            if (rejectResolveWith != null) {
+                throw new OrderingRejectedException(rejectResolveWith, "Ordering từ chối (giả lập)");
+            }
+            boolean first = !resolved.contains(entry);
+            resolved.add(entry);
+            return first ? SuspenseResolution.APPLIED : SuspenseResolution.ALREADY_APPLIED;
+        }
+
+        @Override
+        public ReviewFlag flagForReview(UUID orderId, String reason) {
+            if (unavailable) {
+                throw new OrderingUnavailableException("Ordering không phản hồi (giả lập)", null);
+            }
+            flagged.add(orderId);
+            return ReviewFlag.FLAGGED;
         }
 
         @Override

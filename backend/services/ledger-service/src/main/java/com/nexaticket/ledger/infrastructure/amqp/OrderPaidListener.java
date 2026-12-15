@@ -91,8 +91,13 @@ public class OrderPaidListener {
         Money commission = Money.ofVnd(commissionVnd);
         int commissionBps = (int) event.number("commissionBps");
 
-        UUID entryId = recordPayment.handle(RecordPaymentHandler.Command.ofOrder(
-                orderId, organizationId, gross, commission, commissionBps, paidAt));
+        var command =
+                RecordPaymentHandler.Command.ofOrder(orderId, organizationId, gross, commission, commissionBps, paidAt);
+        // Đơn được công nhận đã trả nhờ khoản tiền treo admin xác nhận: tiền đã nằm trong sổ ở 2030 từ lúc vào,
+        // nên N1 ghi Nợ 2030 thay vì Nợ 1010 (đếm tiền mặt hai lần).
+        UUID entryId = event.uuid("unmatchedPaymentId") != null
+                ? recordPayment.handleFromSuspense(command)
+                : recordPayment.handle(command);
 
         log.info("Đã ghi bút toán {} cho đơn {} ({}đ)", entryId, orderId, gross.amountVnd());
     }

@@ -6,8 +6,11 @@ import static com.nexaticket.payment.support.IntentFixtures.CLOCK;
 import static com.nexaticket.payment.support.IntentFixtures.NOW;
 import static com.nexaticket.payment.support.IntentFixtures.ORDER_CODE;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatCode;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
@@ -18,6 +21,7 @@ import com.nexaticket.payment.domain.model.PaymentIntent;
 import com.nexaticket.payment.domain.model.PaymentStatus;
 import com.nexaticket.payment.domain.port.OrderingPort;
 import com.nexaticket.payment.domain.port.PaymentIntentRepository;
+import com.nexaticket.payment.domain.port.UnmatchedPayments;
 import com.nexaticket.payment.domain.port.WebhookLog;
 import com.nexaticket.payment.support.IntentFixtures;
 import com.nexaticket.platform.web.error.ApiException;
@@ -36,8 +40,8 @@ import org.mockito.junit.jupiter.MockitoExtension;
  * Đối chiếu một lần báo có — chỗ tiền thật gặp phần mềm.
  *
  * <p>Mọi cổng ra đều là mock: test này canh <b>quyết định</b> của handler (có báo Ordering không, ghi
- * nhật ký gì, trả "thôi giao lại" hay ném), còn việc câu SQL có đúng không thì {@code PayosPaymentFlowIT}
- * canh trên PostgreSQL thật.
+ * nhật ký gì, có treo tiền không, trả "thôi giao lại" hay ném), còn việc câu SQL có đúng không thì
+ * {@code PayosPaymentFlowIT} và {@code UnmatchedPaymentsIT} canh trên PostgreSQL thật.
  */
 @ExtendWith(MockitoExtension.class)
 class ConfirmTransferHandlerTest {
@@ -55,14 +59,20 @@ class ConfirmTransferHandlerTest {
     @Mock
     WebhookLog webhookLog;
 
+    @Mock
+    UnmatchedPayments unmatched;
+
     ConfirmTransferHandler handler;
 
     UUID orderId;
 
     @BeforeEach
     void setUp() {
-        handler = new ConfirmTransferHandler(intents, ordering, webhookLog, CLOCK);
+        handler = new ConfirmTransferHandler(intents, ordering, webhookLog, unmatched, CLOCK);
         orderId = UUID.randomUUID();
+        // Mặc định khoản tiền là MỚI: một mock trả false sẽ âm thầm biến mọi ca thành "đã treo từ trước".
+        lenient().when(unmatched.recordIfAbsent(any())).thenReturn(true);
+        lenient().when(ordering.flagForReview(any(), any())).thenReturn(OrderingPort.ReviewFlag.FLAGGED);
     }
 
     private ConfirmTransferHandler.Command command(long amountVnd) {
@@ -81,12 +91,18 @@ class ConfirmTransferHandlerTest {
         return captor.getValue();
     }
 
+    private UnmatchedPayments.Unmatched quarantined() {
+        ArgumentCaptor<UnmatchedPayments.Unmatched> captor = ArgumentCaptor.forClass(UnmatchedPayments.Unmatched.class);
+        verify(unmatched).recordIfAbsent(captor.capture());
+        return captor.getValue();
+    }
+
     @Nested
     @DisplayName("Đường thường")
     class DuongThuong {
 
         @Test
-        @DisplayName("Trả đủ: ghi CONFIRMED, báo Ordering đúng đơn, nhật ký mang đủ dữ kiện")
+        @DisplayName("Trả đủ: ghi CONFIRMED, báo Ordering đúng đơn, nhật ký mang đủ dữ kiện, KHÔNG treo tiền")
         void tra_du_thi_xac_nhan_va_bao_ordering() {
             PaymentIntent intent = givenIntent(IntentFixtures.pending(orderId, ORDER_CODE));
             when(intents.updateStatusIfPending(intent)).thenReturn(true);
@@ -101,6 +117,8 @@ class ConfirmTransferHandlerTest {
             // Thời điểm xác nhận lấy từ Clock được tiêm, không từ đồng hồ hệ thống.
             assertThat(intent.confirmedAt()).isEqualTo(NOW);
             verify(ordering).confirmPayment(orderId);
+            verify(ordering, never()).flagForReview(any(), any());
+            verifyNoInteractions(unmatched);
 
             WebhookLog.Entry entry = loggedEntry();
             assertThat(entry.outcome()).isEqualTo("CONFIRMED");
@@ -127,7 +145,7 @@ class ConfirmTransferHandlerTest {
         }
 
         @Test
-        @DisplayName("Ordering báo ALREADY_PAID: vẫn là CONFIRMED, không có ghi chú đối soát")
+        @DisplayName("Ordering báo ALREADY_PAID: vẫn là CONFIRMED, không có ghi chú đối soát, không treo")
         void ordering_da_paid_tu_truoc() {
             PaymentIntent intent = givenIntent(IntentFixtures.pending(orderId, ORDER_CODE));
             when(intents.updateStatusIfPending(intent)).thenReturn(true);
@@ -138,16 +156,17 @@ class ConfirmTransferHandlerTest {
             assertThat(result.outcome()).isEqualTo("CONFIRMED");
             assertThat(result.note()).isNull();
             assertThat(loggedEntry().note()).isNull();
+            verifyNoInteractions(unmatched);
         }
     }
 
     @Nested
-    @DisplayName("Tiền vào muộn")
+    @DisplayName("Tiền vào muộn: phải vào tài khoản treo, đơn sang MANUAL_REVIEW")
     class TienVaoMuon {
 
         @Test
-        @DisplayName("Ordering chuyển MANUAL_REVIEW: nhật ký CONFIRMED kèm ghi chú để người đối soát tìm ra")
-        void ordering_manual_review_thi_ghi_chu() {
+        @DisplayName("Ordering chuyển MANUAL_REVIEW: nhật ký CONFIRMED + treo ORDER_CLOSED (đơn đã được đánh dấu rồi)")
+        void ordering_manual_review_thi_ghi_chu_va_treo() {
             PaymentIntent intent = givenIntent(IntentFixtures.pending(orderId, ORDER_CODE));
             when(intents.updateStatusIfPending(intent)).thenReturn(true);
             when(ordering.confirmPayment(orderId)).thenReturn(OrderingPort.Confirmation.MANUAL_REVIEW);
@@ -160,11 +179,21 @@ class ConfirmTransferHandlerTest {
             WebhookLog.Entry entry = loggedEntry();
             assertThat(entry.outcome()).isEqualTo("CONFIRMED");
             assertThat(entry.note()).contains("MANUAL_REVIEW");
+
+            // order.paid KHÔNG bắn cho đơn này, nên nếu không treo ở đây thì sổ cái không bao giờ biết.
+            UnmatchedPayments.Unmatched row = quarantined();
+            assertThat(row.reason()).isEqualTo(UnmatchedPayments.Reason.ORDER_CLOSED);
+            assertThat(row.orderId()).isEqualTo(orderId);
+            assertThat(row.amountVnd()).isEqualTo(AMOUNT);
+            assertThat(row.orderAlreadyFlagged()).isTrue();
+            // Ordering đã tự chuyển đơn; gọi flag-review nữa là thừa.
+            verify(ordering, never()).flagForReview(any(), any());
+            verify(unmatched, never()).markOrderFlagged(any());
         }
 
         @Test
-        @DisplayName("Intent đã HẾT HẠN: NOT_PENDING, không báo Ordering, không ghi đè trạng thái")
-        void intent_het_han_thi_khong_xac_nhan() {
+        @DisplayName("Intent đã HẾT HẠN: NOT_PENDING, không xác nhận, TREO tiền và đưa đơn sang MANUAL_REVIEW")
+        void intent_het_han_thi_treo_tien() {
             PaymentIntent intent = givenIntent(IntentFixtures.closed(orderId, ORDER_CODE, PaymentStatus.EXPIRED));
 
             ConfirmTransferHandler.Result result = handler.handle(command(AMOUNT));
@@ -174,27 +203,40 @@ class ConfirmTransferHandlerTest {
             assertThat(result.note()).contains("EXPIRED");
             assertThat(intent.status()).isEqualTo(PaymentStatus.EXPIRED);
             verify(intents, never()).updateStatusIfPending(any());
-            verifyNoInteractions(ordering);
+            verify(ordering, never()).confirmPayment(any());
             assertThat(loggedEntry().outcome()).isEqualTo("NOT_PENDING");
+
+            UnmatchedPayments.Unmatched row = quarantined();
+            assertThat(row.reason()).isEqualTo(UnmatchedPayments.Reason.LATE_PAYMENT);
+            assertThat(row.orderId()).isEqualTo(orderId);
+            assertThat(row.providerTxnId()).isEqualTo(TXN);
+            assertThat(row.amountVnd()).isEqualTo(AMOUNT);
+            assertThat(row.expectedAmountVnd()).isEqualTo(AMOUNT);
+            assertThat(row.detectedAt()).isEqualTo(NOW);
+            assertThat(row.orderAlreadyFlagged()).isFalse();
+            verify(ordering).flagForReview(orderId, row.note());
+            verify(unmatched).markOrderFlagged(row.id());
         }
 
         @Test
-        @DisplayName("Intent đã HUỶ: NOT_PENDING, không báo Ordering")
-        void intent_da_huy_thi_khong_xac_nhan() {
+        @DisplayName("Intent đã HUỶ: NOT_PENDING, treo LATE_PAYMENT, không báo xác nhận")
+        void intent_da_huy_thi_treo_tien() {
             givenIntent(IntentFixtures.closed(orderId, ORDER_CODE, PaymentStatus.CANCELLED));
 
             ConfirmTransferHandler.Result result = handler.handle(command(AMOUNT));
 
             assertThat(result.outcome()).isEqualTo("NOT_PENDING");
             assertThat(result.note()).contains("CANCELLED");
-            verifyNoInteractions(ordering);
+            verify(ordering, never()).confirmPayment(any());
+            assertThat(quarantined().reason()).isEqualTo(UnmatchedPayments.Reason.LATE_PAYMENT);
+            verify(ordering).flagForReview(eq(orderId), any());
         }
 
         @Test
-        @DisplayName("Thua cuộc đua với job hết hạn: NOT_PENDING, KHÔNG báo Ordering")
+        @DisplayName("Thua cuộc đua với job hết hạn: NOT_PENDING, KHÔNG xác nhận, nhưng tiền vẫn được treo")
         void thua_cuoc_dua_voi_job_het_han() {
             // Đọc thấy PENDING, nhưng câu UPDATE có điều kiện không ghi được: job quét hết hạn đã đóng
-            // intent giữa lúc đọc và lúc ghi. Báo Ordering ở đây là phát vé cho một đơn đã đóng.
+            // intent giữa lúc đọc và lúc ghi. Báo Ordering "đã trả" ở đây là phát vé cho một đơn đã đóng.
             PaymentIntent intent = givenIntent(IntentFixtures.pending(orderId, ORDER_CODE));
             when(intents.updateStatusIfPending(intent)).thenReturn(false);
 
@@ -202,8 +244,10 @@ class ConfirmTransferHandlerTest {
 
             assertThat(result.outcome()).isEqualTo("NOT_PENDING");
             assertThat(result.accepted()).isTrue();
-            verifyNoInteractions(ordering);
+            verify(ordering, never()).confirmPayment(any());
             assertThat(loggedEntry().outcome()).isEqualTo("NOT_PENDING");
+            assertThat(quarantined().reason()).isEqualTo(UnmatchedPayments.Reason.LATE_PAYMENT);
+            verify(ordering).flagForReview(eq(orderId), any());
         }
     }
 
@@ -212,7 +256,8 @@ class ConfirmTransferHandlerTest {
     class TuChoi {
 
         @Test
-        @DisplayName("orderCode không thuộc intent nào: UNKNOWN_REFERENCE, nhật ký không có reference")
+        @DisplayName(
+                "orderCode trong dải ta cấp nhưng không có intent: UNKNOWN_REFERENCE, TREO tiền, không đơn để đánh dấu")
         void order_code_la() {
             when(intents.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.empty());
 
@@ -224,11 +269,19 @@ class ConfirmTransferHandlerTest {
             assertThat(entry.reference()).isNull();
             // Mã link vẫn phải có trong nhật ký — đúng những lần không khớp mới là lúc cần nó nhất.
             assertThat(entry.payosOrderCode()).isEqualTo(ORDER_CODE);
-            verifyNoInteractions(ordering);
+            verify(ordering, never()).confirmPayment(any());
+
+            UnmatchedPayments.Unmatched row = quarantined();
+            assertThat(row.reason()).isEqualTo(UnmatchedPayments.Reason.UNKNOWN_ORDER_CODE);
+            assertThat(row.orderId()).isNull();
+            assertThat(row.expectedAmountVnd()).isNull();
+            assertThat(row.orderAlreadyFlagged()).isTrue();
+            verify(ordering, never()).flagForReview(any(), any());
         }
 
         @Test
-        @DisplayName("Trả thiếu MỘT đồng: AMOUNT_MISMATCH, intent vẫn PENDING, không báo Ordering")
+        @DisplayName(
+                "Trả thiếu MỘT đồng: AMOUNT_MISMATCH, intent vẫn PENDING, TREO phần đã nhận, đơn sang MANUAL_REVIEW")
         void tra_thieu_mot_dong() {
             PaymentIntent intent = givenIntent(IntentFixtures.pending(orderId, ORDER_CODE));
 
@@ -239,11 +292,20 @@ class ConfirmTransferHandlerTest {
             assertThat(result.note()).contains(String.valueOf(AMOUNT - 1)).contains(String.valueOf(AMOUNT));
             assertThat(intent.status()).isEqualTo(PaymentStatus.PENDING);
             verify(intents, never()).updateStatusIfPending(any());
-            verifyNoInteractions(ordering);
+            verify(ordering, never()).confirmPayment(any());
+
+            UnmatchedPayments.Unmatched row = quarantined();
+            assertThat(row.reason()).isEqualTo(UnmatchedPayments.Reason.AMOUNT_MISMATCH);
+            // Số treo là số THỰC NHẬN, không phải số đơn cần: bút toán sổ cái phải khớp tiền trong ngân hàng.
+            assertThat(row.amountVnd()).isEqualTo(AMOUNT - 1);
+            assertThat(row.expectedAmountVnd()).isEqualTo(AMOUNT);
+            verify(ordering).flagForReview(orderId, row.note());
+            verify(unmatched).markOrderFlagged(row.id());
         }
 
         @Test
-        @DisplayName("Mã giao dịch đã ghi nhận cho ĐƠN KHÁC: DUPLICATE, không chạm vào intent này")
+        @DisplayName(
+                "Mã giao dịch đã ghi nhận cho ĐƠN KHÁC: DUPLICATE, không chạm intent, KHÔNG treo (đã tính cho đơn kia)")
         void ma_giao_dich_cua_don_khac() {
             UUID otherOrder = UUID.randomUUID();
             PaymentIntent intent = IntentFixtures.pending(orderId, ORDER_CODE);
@@ -256,11 +318,11 @@ class ConfirmTransferHandlerTest {
             assertThat(result.note()).contains(otherOrder.toString());
             assertThat(intent.status()).isEqualTo(PaymentStatus.PENDING);
             verify(intents, never()).updateStatusIfPending(any());
-            verifyNoInteractions(ordering);
+            verifyNoInteractions(ordering, unmatched);
         }
 
         @Test
-        @DisplayName("Mã giao dịch đã ghi nhận cho CHÍNH đơn này: đi tiếp vào domain và ra DUPLICATE")
+        @DisplayName("Mã giao dịch đã ghi nhận cho CHÍNH đơn này: DUPLICATE, không treo")
         void ma_giao_dich_cua_chinh_don_nay() {
             when(intents.findByPayosOrderCode(ORDER_CODE))
                     .thenReturn(Optional.of(IntentFixtures.confirmed(orderId, ORDER_CODE, TXN)));
@@ -271,11 +333,11 @@ class ConfirmTransferHandlerTest {
             assertThat(result.outcome()).isEqualTo("DUPLICATE");
             assertThat(result.accepted()).isTrue();
             assertThat(loggedEntry().outcome()).isEqualTo("DUPLICATE");
-            verifyNoInteractions(ordering);
+            verifyNoInteractions(ordering, unmatched);
         }
 
         @Test
-        @DisplayName("Webhook giao lại lần hai: DUPLICATE, KHÔNG báo Ordering lần nữa")
+        @DisplayName("Webhook giao lại lần hai: DUPLICATE, KHÔNG báo Ordering lần nữa, KHÔNG treo lần hai")
         void webhook_giao_lai_khong_xac_nhan_hai_lan() {
             givenIntent(IntentFixtures.confirmed(orderId, ORDER_CODE, TXN));
 
@@ -283,11 +345,11 @@ class ConfirmTransferHandlerTest {
 
             assertThat(result.outcome()).isEqualTo("DUPLICATE");
             verify(intents, never()).updateStatusIfPending(any());
-            verifyNoInteractions(ordering);
+            verifyNoInteractions(ordering, unmatched);
         }
 
         @Test
-        @DisplayName("Giao dịch KHÁC trên đơn đã nhận tiền: DUPLICATE kèm mã giao dịch cũ để đối soát tay")
+        @DisplayName("Giao dịch KHÁC trên đơn đã nhận tiền: DUPLICATE_PAYMENT vào tài khoản treo, đơn PAID giữ nguyên")
         void giao_dich_thu_hai_tren_don_da_tra() {
             givenIntent(IntentFixtures.confirmed(orderId, ORDER_CODE, "TF-CU"));
 
@@ -295,7 +357,102 @@ class ConfirmTransferHandlerTest {
 
             assertThat(result.outcome()).isEqualTo("DUPLICATE");
             assertThat(result.note()).contains("TF-CU").contains("đối soát tay");
+
+            UnmatchedPayments.Unmatched row = quarantined();
+            assertThat(row.reason()).isEqualTo(UnmatchedPayments.Reason.DUPLICATE_PAYMENT);
+            assertThat(row.amountVnd()).isEqualTo(AMOUNT);
+            // Khoản dư của một đơn ĐÃ PAID không làm đơn đó có vấn đề — không được đẩy nó sang MANUAL_REVIEW.
+            assertThat(row.orderAlreadyFlagged()).isTrue();
             verifyNoInteractions(ordering);
+        }
+    }
+
+    @Nested
+    @DisplayName("Treo tiền: những chỗ KHÔNG được treo, và khi Ordering hỏng")
+    class TreoTien {
+
+        @Test
+        @DisplayName(
+                "Ordering không phản hồi lúc đánh dấu đơn: KHÔNG ném (không mất khoản tiền), chưa markOrderFlagged")
+        void ordering_hong_khi_danh_dau_thi_khong_rollback() {
+            givenIntent(IntentFixtures.closed(orderId, ORDER_CODE, PaymentStatus.EXPIRED));
+            when(ordering.flagForReview(any(), any()))
+                    .thenThrow(new OrderingPort.OrderingUnavailableException("timeout", null));
+
+            ConfirmTransferHandler.Result[] holder = new ConfirmTransferHandler.Result[1];
+            assertThatCode(() -> holder[0] = handler.handle(command(AMOUNT))).doesNotThrowAnyException();
+
+            // Ném ở đây sẽ rollback chính dòng unmatched_payments — tức làm mất khoản tiền ta đang bảo vệ.
+            assertThat(holder[0].outcome()).isEqualTo("NOT_PENDING");
+            UnmatchedPayments.Unmatched row = quarantined();
+            assertThat(row.orderAlreadyFlagged()).isFalse();
+            verify(unmatched, never()).markOrderFlagged(any());
+        }
+
+        @Test
+        @DisplayName(
+                "Giao dịch đã nằm trong tài khoản treo từ trước (recordIfAbsent=false): không đánh dấu đơn lần hai")
+        void da_treo_tu_truoc() {
+            givenIntent(IntentFixtures.closed(orderId, ORDER_CODE, PaymentStatus.EXPIRED));
+            when(unmatched.recordIfAbsent(any())).thenReturn(false);
+
+            handler.handle(command(AMOUNT));
+
+            verify(unmatched).recordIfAbsent(any());
+            verify(ordering, never()).flagForReview(any(), any());
+            verify(unmatched, never()).markOrderFlagged(any());
+        }
+
+        @Test
+        @DisplayName("Nhà cung cấp SANDBOX là tiền giả: không bao giờ vào tài khoản treo")
+        void sandbox_khong_treo() {
+            PaymentIntent intent = IntentFixtures.closed(orderId, ORDER_CODE, PaymentStatus.EXPIRED);
+            when(intents.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.of(intent));
+            when(intents.orderOfTransaction("SANDBOX", TXN)).thenReturn(Optional.empty());
+
+            ConfirmTransferHandler.Result result =
+                    handler.handle(new ConfirmTransferHandler.Command("SANDBOX", TXN, ORDER_CODE, AMOUNT, RAW));
+
+            assertThat(result.outcome()).isEqualTo("NOT_PENDING");
+            verifyNoInteractions(unmatched);
+            verify(ordering, never()).flagForReview(any(), any());
+        }
+
+        @Test
+        @DisplayName("Webhook THỬ của payOS (orderCode 123, ngoài dải ta cấp): trả 2xx nhưng không treo tiền")
+        void webhook_thu_khong_treo() {
+            when(intents.findByPayosOrderCode(123L)).thenReturn(Optional.empty());
+
+            ConfirmTransferHandler.Result result =
+                    handler.handle(new ConfirmTransferHandler.Command(PROVIDER, TXN, 123L, 3_000L, RAW));
+
+            assertThat(result.outcome()).isEqualTo("UNKNOWN_REFERENCE");
+            assertThat(result.accepted()).isTrue();
+            verifyNoInteractions(unmatched);
+        }
+
+        @Test
+        @DisplayName("Không có mã giao dịch: không tự treo (không có khoá chống trùng), vẫn từ chối bình thường")
+        void khong_co_ma_giao_dich_thi_khong_treo() {
+            PaymentIntent intent = IntentFixtures.closed(orderId, ORDER_CODE, PaymentStatus.EXPIRED);
+            when(intents.findByPayosOrderCode(ORDER_CODE)).thenReturn(Optional.of(intent));
+            when(intents.orderOfTransaction(PROVIDER, "")).thenReturn(Optional.empty());
+
+            ConfirmTransferHandler.Result result =
+                    handler.handle(new ConfirmTransferHandler.Command(PROVIDER, "", ORDER_CODE, AMOUNT, RAW));
+
+            assertThat(result.outcome()).isEqualTo("NOT_PENDING");
+            verifyNoInteractions(unmatched);
+        }
+
+        @Test
+        @DisplayName("Mã đơn đúng ngưỡng 1.000.000 (mã đầu tiên ta cấp) mà không có intent: VẪN treo")
+        void ma_dau_tien_ta_cap_van_treo() {
+            when(intents.findByPayosOrderCode(1_000_000L)).thenReturn(Optional.empty());
+
+            handler.handle(new ConfirmTransferHandler.Command(PROVIDER, TXN, 1_000_000L, AMOUNT, RAW));
+
+            assertThat(quarantined().reason()).isEqualTo(UnmatchedPayments.Reason.UNKNOWN_ORDER_CODE);
         }
     }
 
@@ -316,8 +473,9 @@ class ConfirmTransferHandlerTest {
                 assertThat(e.errorCode().httpStatus()).isEqualTo(503);
             });
             // Không ghi CONFIRMED trước khi Ordering đã biết — dòng đó sẽ nói dối nếu transaction không
-            // rollback kịp (ví dụ handler bị gọi ngoài proxy).
+            // rollback kịp (ví dụ handler bị gọi ngoài proxy). Và không treo gì: chưa biết tiền thuộc về đâu.
             verify(webhookLog, never()).record(any());
+            verifyNoInteractions(unmatched);
         }
     }
 }

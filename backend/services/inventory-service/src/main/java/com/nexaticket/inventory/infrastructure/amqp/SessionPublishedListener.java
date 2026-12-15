@@ -4,6 +4,7 @@ package com.nexaticket.inventory.infrastructure.amqp;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nexaticket.inventory.application.command.MaterializeSessionHandler;
+import com.nexaticket.inventory.application.command.SalesGateHandler;
 import com.nexaticket.inventory.domain.port.SessionMaterializer;
 import com.nexaticket.inventory.infrastructure.seed.DemoOccupancy;
 import com.nexaticket.platform.idempotency.ConsumedEvent;
@@ -45,16 +46,19 @@ public class SessionPublishedListener {
     private static final String QUEUE = "inventory.catalog.session-published";
 
     private final MaterializeSessionHandler materialize;
+    private final SalesGateHandler salesGate;
     private final ProcessedEvents processedEvents;
     private final DemoOccupancy demoOccupancy;
     private final ObjectMapper json;
 
     public SessionPublishedListener(
             MaterializeSessionHandler materialize,
+            SalesGateHandler salesGate,
             ProcessedEvents processedEvents,
             DemoOccupancy demoOccupancy,
             ObjectMapper json) {
         this.materialize = materialize;
+        this.salesGate = salesGate;
         this.processedEvents = processedEvents;
         this.demoOccupancy = demoOccupancy;
         this.json = json;
@@ -77,8 +81,10 @@ public class SessionPublishedListener {
         }
 
         SessionMaterializer.SessionManifest manifest;
+        Instant publishedAt;
         try {
             manifest = toManifest(event.payload());
+            publishedAt = publishedAtOf(event.payload());
         } catch (RuntimeException e) {
             // Payload thiếu trường / sai khuôn là hỏng VĨNH VIỄN: giao lại bao nhiêu lần cũng thế,
             // và nó chặn cả queue phía sau. Khác hẳn lỗi lúc dựng tồn kho bên dưới (database tạm
@@ -93,6 +99,12 @@ public class SessionPublishedListener {
                 // thật, và bán thêm một mớ chỗ nữa vào đó là làm hỏng dữ liệu chứ không phải làm
                 // đẹp sơ đồ.
                 demoOccupancy.applyTo(manifest.eventSessionId(), manifest.organizationId());
+            }
+            if (publishedAt != null) {
+                // Publish là "bán (lại)": báo cho cửa bán mốc publish, để một lệnh dừng CŨ HƠN nó
+                // hết hiệu lực. Cùng transaction với việc dựng tồn kho — không có khoảng nào mà
+                // suất đã đồng bộ lại cửa bán nhưng vẫn kẹt ở trạng thái dừng.
+                salesGate.resume(manifest.eventSessionId(), publishedAt);
             }
         } catch (RuntimeException e) {
             // Ném lại để transaction rollback, kéo theo cả dấu processed_events — message sẽ
@@ -118,6 +130,17 @@ public class SessionPublishedListener {
                 limits.get("maxTicketsPerCustomer").asInt(),
                 seatsOf(payload.path("seats")),
                 standingOf(payload.path("standingBlocks")));
+    }
+
+    /**
+     * Mốc publish theo đồng hồ của Catalog; {@code null} nếu message không mang.
+     *
+     * <p>Thiếu thì bỏ qua chứ không coi là hỏng: message phát từ bản Catalog cũ không có trường
+     * này, và chúng vẫn phải dựng được tồn kho. Có mà sai khuôn thì ném — đó là message rác.
+     */
+    private static Instant publishedAtOf(JsonNode payload) {
+        JsonNode node = payload.get("publishedAt");
+        return node == null || node.isNull() ? null : Instant.parse(node.asText());
     }
 
     private static List<SessionMaterializer.SeatLine> seatsOf(JsonNode array) {

@@ -16,7 +16,12 @@ public interface TicketRepository {
      * phát hành trùng (webhook đến hai lần, consumer chạy lại, saga retry). Bỏ qua chứ không ném,
      * vì "vé này đã có" là kết quả đúng của một lần chạy lại, không phải lỗi.
      *
+     * <p>Ngoại lệ có chủ ý: nếu một ghế đã mang vé còn hiệu lực của <b>đơn khác</b>, phương thức
+     * ném {@link org.springframework.dao.DuplicateKeyException} thay vì bỏ qua. Đó là
+     * {@code uq_ticket_active_seat} — một ghế bán hai lần, không phải lần chạy lại.
+     *
      * @return số vé thực sự được tạo mới
+     * @throws org.springframework.dao.DuplicateKeyException khi một ghế đã có vé hiệu lực khác
      */
     int issueAll(List<Ticket> tickets);
 
@@ -71,4 +76,12 @@ public interface TicketRepository {
 
     /** Thu hồi vé khi hoàn tiền hoặc huỷ sự kiện. */
     int revokeByOrder(UUID orderId, String reason, Instant at);
+
+    /**
+     * Đếm vé của một đơn theo trạng thái. Ordering hỏi trước khi hoàn tiền: có vé {@code checkedIn} thì hoàn tự
+     * động bị chặn (người đã vào cửa, và {@link #revokeByOrder} cố ý không đụng vé đã soát).
+     */
+    OrderTicketCounts countByOrder(UUID orderId);
+
+    record OrderTicketCounts(int valid, int checkedIn, int revoked) {}
 }

@@ -81,4 +81,41 @@ public interface PaymentIntentRepository {
      * @return false nếu intent đã không còn PENDING — người gọi phải coi lượt ghi của mình là đã mất
      */
     boolean updateStatusIfPending(PaymentIntent intent);
+
+    /**
+     * Những intent cần hỏi lại payOS để chắc rằng không có khoản tiền nào bị bỏ sót.
+     *
+     * <p>Hai nhóm, và nhóm thứ hai là điểm mới của T2:
+     *
+     * <ul>
+     *   <li><b>PENDING đã đủ tuổi</b> — webhook lẽ ra phải tới rồi mà chưa thấy (mất, hoặc deploy đúng
+     *       lúc). Hỏi payOS và xác nhận nếu đã thu.
+     *   <li><b>CANCELLED/EXPIRED chưa được hỏi lại SAU khi link hết hạn</b> — tiền có thể vào một link
+     *       ta đã đóng trong DB mà payOS chưa kịp đóng, hoặc vào phút chót. Chỉ cần hỏi MỘT lần sau
+     *       hạn link: sau đó payOS không nhận tiền nữa, nên intent đó không bao giờ quay lại danh sách.
+     * </ul>
+     *
+     * <p>Đều chỉ lấy intent có link payOS, và chỉ những intent chưa được hỏi trong khoảng
+     * {@link ReconcileWindow#recheckInterval()} gần đây.
+     */
+    java.util.List<PaymentIntent> findReconcileCandidates(ReconcileWindow window, int batchSize);
+
+    /** Ghi mốc vừa hỏi payOS xong cho intent này. */
+    void markReconciled(UUID orderId, java.time.Instant at);
+
+    /**
+     * @param pendingGrace intent PENDING chỉ bị hỏi sau khi đã mở ít nhất chừng này — webhook thường tới
+     *     trong vài giây, hỏi sớm hơn chỉ là gọi thừa
+     * @param recheckInterval không hỏi lại một intent trong khoảng này
+     * @param closedGrace intent đã đóng được coi là "xong" khi đã hỏi lại sau {@code expiresAt} cộng
+     *     chừng này (dư địa cho lệch đồng hồ giữa ta và payOS)
+     * @param lookback không đi quá xa về quá khứ: intent đóng cũ hơn mức này bị bỏ qua, để lần chạy
+     *     đầu tiên trên một database nhiều dữ liệu cũ không biến thành hàng nghìn lời gọi ra payOS
+     */
+    record ReconcileWindow(
+            java.time.Instant now,
+            java.time.Duration pendingGrace,
+            java.time.Duration recheckInterval,
+            java.time.Duration closedGrace,
+            java.time.Duration lookback) {}
 }

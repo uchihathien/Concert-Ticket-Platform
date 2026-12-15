@@ -20,17 +20,35 @@ public class JdbcSessionInventoryRepository implements SessionInventoryRepositor
         this.jdbc = jdbc;
     }
 
+    /**
+     * Giờ đóng bán trả về là giờ đóng bán <b>hiệu lực</b>: giờ ban tổ chức đã lên lịch, hoặc mốc
+     * Catalog rút/huỷ sự kiện nếu mốc đó tới sớm hơn và chưa bị một lần publish mới hơn vượt qua.
+     *
+     * <p>Gộp ở đây — thay vì thêm một cờ "đang dừng" để từng nơi tự kiểm — vì mọi đường nhận người
+     * mua mới đều đã đi qua {@link SessionInventory#isSalesOpenAt}. Một cờ riêng là một chỗ để
+     * đường giữ chỗ tiếp theo quên kiểm.
+     *
+     * <p>Mốc dừng theo đồng hồ của Catalog, còn cửa giữ chỗ so với đồng hồ của service này: lệch
+     * đồng hồ giữa hai bên là khoảng suất còn mở thêm sau lệnh dừng. Trong khoảng đó chốt báo giá
+     * bên Catalog vẫn từ chối đơn mới, nên không vé nào được bán.
+     */
     @Override
     public Optional<SessionInventory> findBySessionId(UUID eventSessionId) {
         List<SessionInventory> found = jdbc.query(
                 """
-                SELECT id, event_session_id, event_id, organization_id,
-                       sales_open_at, sales_close_at,
-                       max_seated_per_hold, max_standing_per_hold,
-                       max_units_per_hold, max_tickets_per_customer,
-                       hold_ttl_seconds
-                  FROM session_inventory
-                 WHERE event_session_id = ?
+                SELECT si.id, si.event_session_id, si.event_id, si.organization_id,
+                       si.sales_open_at,
+                       CASE WHEN g.halted_at IS NOT NULL
+                                 AND (g.published_at IS NULL OR g.halted_at >= g.published_at)
+                            THEN LEAST(si.sales_close_at, g.halted_at)
+                            ELSE si.sales_close_at
+                       END AS sales_close_at,
+                       si.max_seated_per_hold, si.max_standing_per_hold,
+                       si.max_units_per_hold, si.max_tickets_per_customer,
+                       si.hold_ttl_seconds
+                  FROM session_inventory si
+                  LEFT JOIN session_sales_gate g ON g.event_session_id = si.event_session_id
+                 WHERE si.event_session_id = ?
                 """,
                 (rs, i) -> new SessionInventory(
                         rs.getObject("id", UUID.class),

@@ -172,6 +172,14 @@ public final class JournalEntry {
         public static SourceRef payout(UUID payoutRequestId) {
             return new SourceRef(Type.PAYOUT, payoutRequestId);
         }
+
+        /**
+         * Hoàn tiền. {@code id} là id yêu cầu hoàn tiền (đảo N1), id khoản tiền treo (hoàn khoản treo) hoặc id
+         * lệnh chuyển khoản hoàn — tuỳ bút toán; {@code entry_type} của bút toán nói rõ là loại nào.
+         */
+        public static SourceRef refund(UUID refundSourceId) {
+            return new SourceRef(Type.REFUND, refundSourceId);
+        }
     }
 
     /** Ném khi bút toán không cân — lỗi lập trình, không phải lỗi người dùng. */

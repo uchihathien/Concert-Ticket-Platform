@@ -169,6 +169,56 @@ class OrderStateTransitionTest {
     }
 
     @Nested
+    @DisplayName("Tiền KHÔNG KHỚP vào đơn (holdForManualReview) — trả thiếu, đến muộn")
+    class HoldForManualReview {
+
+        @ParameterizedTest(name = "{0}")
+        @EnumSource(
+                value = OrderStatus.class,
+                names = {"AWAITING_PAYMENT", "EXPIRED", "CANCELLED"})
+        @DisplayName("Đơn đang chờ tiền HOẶC đã đóng sang MANUAL_REVIEW, KHÔNG có paidAt, ghi lý do và mốc")
+        void sang_doi_soat(OrderStatus status) {
+            Order order = OrderFixtures.inStatus(status, USER);
+
+            assertThat(order.holdForManualReview(LATER, "Chuyển thiếu 1đ")).isTrue();
+
+            assertThat(order.status()).isEqualTo(OrderStatus.MANUAL_REVIEW);
+            // Không bao giờ có đường vào PAID từ đây: ck_paid_has_timestamp và luồng phát vé dựa vào nó.
+            assertThat(order.paidAt()).isNull();
+            assertThat(order.closedAt()).isEqualTo(LATER);
+            assertThat(order.closeReason()).isEqualTo("Chuyển thiếu 1đ");
+        }
+
+        @Test
+        @DisplayName("Đơn đã MANUAL_REVIEW: lần hai trả false, giữ nguyên mốc và lý do lần đầu (idempotent)")
+        void lan_hai_khong_doi() {
+            Order order = OrderFixtures.awaiting(USER);
+            order.holdForManualReview(LATER, "lan dau");
+
+            assertThat(order.holdForManualReview(LATER.plusSeconds(10), "lan hai"))
+                    .isFalse();
+
+            assertThat(order.closedAt()).isEqualTo(LATER);
+            assertThat(order.closeReason()).isEqualTo("lan dau");
+        }
+
+        @ParameterizedTest(name = "{0}")
+        @EnumSource(
+                value = OrderStatus.class,
+                names = {"PAID", "REFUNDED"})
+        @DisplayName("Đơn đã PAID/REFUNDED không bị đẩy sang đối soát — ném, giữ nguyên trạng thái")
+        void don_da_tra_hoac_da_hoan_thi_nem(OrderStatus status) {
+            Order order = OrderFixtures.inStatus(status, USER);
+            Instant paidAtBefore = order.paidAt();
+
+            assertThatThrownBy(() -> order.holdForManualReview(LATER, "x")).isInstanceOf(IllegalStateException.class);
+
+            assertThat(order.status()).isEqualTo(status);
+            assertThat(order.paidAt()).isEqualTo(paidAtBefore);
+        }
+    }
+
+    @Nested
     @DisplayName("Hạn thanh toán (isExpiredAt) — biên")
     class Expiry {
 

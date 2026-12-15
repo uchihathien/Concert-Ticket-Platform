@@ -5,6 +5,8 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import com.nexaticket.inventory.domain.model.HoldRequest;
+import com.nexaticket.inventory.domain.model.LimitViolation;
+import com.nexaticket.inventory.domain.model.PurchaseLimits;
 import com.nexaticket.inventory.domain.model.SeatedZoneRequest;
 import com.nexaticket.inventory.domain.model.StandingRequest;
 import java.util.ArrayList;
@@ -114,14 +116,79 @@ class HoldRequestTest {
             assertThat(request.hasNamedSeats()).isFalse();
         }
 
+        private final PurchaseLimits limits = new PurchaseLimits(4, 6, 8, 10);
+
         @Test
-        @DisplayName("Gộp hai dòng cùng khu mà tổng tràn số nguyên: từ chối, không ra số âm lọt qua trần")
-        void gop_tran_so_bi_tu_choi() {
-            assertThatThrownBy(() -> new HoldRequest(
-                            List.of(),
-                            List.of(),
-                            List.of(new StandingRequest("GA", Integer.MAX_VALUE), new StandingRequest("GA", 1))))
-                    .isInstanceOf(IllegalArgumentException.class);
+        @DisplayName("Gộp hai dòng cùng khu mà tổng tràn int: bão hoà ở MAX_VALUE, KHÔNG ném 500, KHÔNG ra số âm")
+        void gop_tran_so_bao_hoa() {
+            var request = new HoldRequest(
+                    List.of(),
+                    List.of(),
+                    List.of(new StandingRequest("GA", Integer.MAX_VALUE), new StandingRequest("GA", 1)));
+
+            assertThat(request.standing()).containsExactly(new StandingRequest("GA", Integer.MAX_VALUE));
+            assertThat(limits.checkHoldSize(request.seatedCount(), request.standingCount()))
+                    .contains(LimitViolation.TOO_MANY_STANDING);
+        }
+
+        @Test
+        @DisplayName("Ba dòng cùng khu MAX + MAX + 3 (int cũ quay vòng ra 1): vẫn bị trần từ chối")
+        void ba_dong_cung_khu_quay_vong_ve_mot() {
+            // Với int: MAX + MAX = -2, cộng 3 ra 1 — yêu cầu khổng lồ trông như "1 vé".
+            int wrapped = Integer.MAX_VALUE;
+            wrapped += Integer.MAX_VALUE;
+            wrapped += 3;
+            assertThat(wrapped).isEqualTo(1);
+            var request = new HoldRequest(
+                    List.of(),
+                    List.of(
+                            new SeatedZoneRequest("A", Integer.MAX_VALUE),
+                            new SeatedZoneRequest("A", Integer.MAX_VALUE),
+                            new SeatedZoneRequest("A", 3)),
+                    List.of());
+
+            assertThat(request.seatedCount()).isGreaterThan(1);
+            assertThat(limits.checkHoldSize(request.seatedCount(), request.standingCount()))
+                    .contains(LimitViolation.TOO_MANY_SEATED);
+        }
+
+        @Test
+        @DisplayName("Ba dòng KHÁC khu cộng tràn int: tổng long đúng, bị trần từ chối")
+        void ba_khu_khac_nhau_cong_tran() {
+            var request = new HoldRequest(
+                    List.of(),
+                    List.of(
+                            new SeatedZoneRequest("A", Integer.MAX_VALUE),
+                            new SeatedZoneRequest("B", Integer.MAX_VALUE),
+                            new SeatedZoneRequest("C", 3)),
+                    List.of());
+
+            assertThat(request.seatedCount()).isEqualTo(2L * Integer.MAX_VALUE + 3);
+            assertThat(limits.checkHoldSize(request.seatedCount(), request.standingCount()))
+                    .contains(LimitViolation.TOO_MANY_SEATED);
+        }
+
+        @Test
+        @DisplayName("Vé ngồi và vé đứng mỗi bên vừa phải nhưng tổng vượt trần: TOO_MANY_UNITS")
+        void tong_hai_loai_vuot_tran() {
+            var request = new HoldRequest(
+                    List.of(), List.of(new SeatedZoneRequest("A", 4)), List.of(new StandingRequest("GA", 5)));
+
+            assertThat(request.totalUnits()).isEqualTo(9);
+            assertThat(limits.checkHoldSize(request.seatedCount(), request.standingCount()))
+                    .contains(LimitViolation.TOO_MANY_UNITS);
+        }
+
+        @Test
+        @DisplayName("Đúng bằng trần thì hợp lệ, hơn một thì bị từ chối")
+        void bien_tran() {
+            var atLimit = new HoldRequest(List.of(), List.of(new SeatedZoneRequest("A", 4)), List.of());
+            var overLimit = new HoldRequest(List.of(), List.of(new SeatedZoneRequest("A", 5)), List.of());
+
+            assertThat(limits.checkHoldSize(atLimit.seatedCount(), atLimit.standingCount()))
+                    .isEmpty();
+            assertThat(limits.checkHoldSize(overLimit.seatedCount(), overLimit.standingCount()))
+                    .contains(LimitViolation.TOO_MANY_SEATED);
         }
     }
 

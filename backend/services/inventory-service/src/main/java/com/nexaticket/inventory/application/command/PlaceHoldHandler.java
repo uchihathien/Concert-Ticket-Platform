@@ -50,6 +50,19 @@ public class PlaceHoldHandler {
 
     private static final Logger log = LoggerFactory.getLogger(PlaceHoldHandler.class);
 
+    /**
+     * Trần CỨNG cho số vé của MỘT dòng trong request, độc lập với trần cấu hình theo suất.
+     *
+     * <p>Trần theo suất ({@code maxSeatedPerHold}…) là luật nghiệp vụ và đổi được theo từng sự kiện;
+     * giá trị này là hàng rào chống request bất thường và không bao giờ nên chạm tới trong sử dụng
+     * thật (trần theo suất thường chỉ cỡ chục). Đặt ở tầng DTO để một con số như 2.147.483.647 bị
+     * trả 400 ngay ở cửa, trước cả khi dựng domain.
+     */
+    public static final int MAX_LINE_QUANTITY = 1_000;
+
+    /** Số dòng tối đa mỗi danh sách (khu ngồi, khu đứng) — một nhà hát không có hàng nghìn khu. */
+    public static final int MAX_LINES = 100;
+
     private final SessionInventoryRepository sessions;
     private final SeatRepository seats;
     private final SeatHoldRepository holds;
