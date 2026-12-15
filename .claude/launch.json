@@ -1,0 +1,11 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "web-customer",
+      "runtimeExecutable": "cmd",
+      "runtimeArgs": ["/c", "cd /d frontend && corepack pnpm --filter @nexaticket/web-customer dev"],
+      "port": 3000
+    }
+  ]
+}
