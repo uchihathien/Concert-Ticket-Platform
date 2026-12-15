@@ -55,6 +55,7 @@ class InternalCatalogControllerTest extends WebSliceBase {
     @DisplayName("giá: hoa hồng lấy từ cấu hình server, giảm giá 0, đúng tên field ordering đọc")
     void gia() throws Exception {
         when(queries.sessionExists(SESSION)).thenReturn(true);
+        when(queries.sessionOnSale(SESSION)).thenReturn(true);
 
         mvc.perform(get("/internal/sessions/{id}/pricing", SESSION)
                         .header(InternalApiFilter.HEADER, INTERNAL_SECRET)
@@ -68,6 +69,7 @@ class InternalCatalogControllerTest extends WebSliceBase {
     @DisplayName("tham số giả (commissionBps, discountVnd) do người gọi gửi lên bị bỏ qua")
     void tham_so_gia_bi_bo_qua() throws Exception {
         when(queries.sessionExists(SESSION)).thenReturn(true);
+        when(queries.sessionOnSale(SESSION)).thenReturn(true);
 
         mvc.perform(get("/internal/sessions/{id}/pricing", SESSION)
                         .header(InternalApiFilter.HEADER, INTERNAL_SECRET)
@@ -82,6 +84,7 @@ class InternalCatalogControllerTest extends WebSliceBase {
     @DisplayName("mã khuyến mãi rỗng (UriComponentsBuilder vẫn gắn tên tham số): coi như không nhập")
     void ma_rong() throws Exception {
         when(queries.sessionExists(SESSION)).thenReturn(true);
+        when(queries.sessionOnSale(SESSION)).thenReturn(true);
 
         mvc.perform(get("/internal/sessions/{id}/pricing", SESSION)
                         .header(InternalApiFilter.HEADER, INTERNAL_SECRET)
@@ -96,6 +99,7 @@ class InternalCatalogControllerTest extends WebSliceBase {
                 .thenReturn(
                         java.util.Optional.of(new com.nexaticket.catalog.application.query.PromotionLookup.SessionOwner(
                                 UUID.randomUUID(), UUID.randomUUID())));
+        when(queries.sessionOnSale(SESSION)).thenReturn(true);
 
         mvc.perform(get("/internal/sessions/{id}/pricing", SESSION)
                         .header(InternalApiFilter.HEADER, INTERNAL_SECRET)
@@ -103,6 +107,19 @@ class InternalCatalogControllerTest extends WebSliceBase {
                 .andExpect(status().isUnprocessableEntity())
                 .andExpect(jsonPath("$.code").value(CatalogErrorCode.PROMOTION_INVALID.code()))
                 .andExpect(jsonPath("$.detail").value("Mã khuyến mãi không tồn tại"));
+    }
+
+    @Test
+    @DisplayName("sự kiện đã rút xuống hoặc đã huỷ: 409 EVENT_NOT_ON_SALE — ordering bù trừ, không ghi đơn")
+    void su_kien_khong_con_ban() throws Exception {
+        when(queries.sessionExists(SESSION)).thenReturn(true);
+        when(queries.sessionOnSale(SESSION)).thenReturn(false);
+
+        mvc.perform(get("/internal/sessions/{id}/pricing", SESSION)
+                        .header(InternalApiFilter.HEADER, INTERNAL_SECRET)
+                        .param("subtotalVnd", "1500000"))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.code").value(CatalogErrorCode.EVENT_NOT_ON_SALE.code()));
     }
 
     @Test
@@ -118,6 +135,7 @@ class InternalCatalogControllerTest extends WebSliceBase {
     @DisplayName("tạm tính âm / không phải số / tràn long: 4xx, không phải 500")
     void tam_tinh_hong(String value) throws Exception {
         when(queries.sessionExists(SESSION)).thenReturn(true);
+        when(queries.sessionOnSale(SESSION)).thenReturn(true);
 
         mvc.perform(get("/internal/sessions/{id}/pricing", SESSION)
                         .header(InternalApiFilter.HEADER, INTERNAL_SECRET)

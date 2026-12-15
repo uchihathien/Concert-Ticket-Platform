@@ -107,6 +107,7 @@ class CatalogReadModelsTest {
         void hoa_hong_tu_server() {
             UUID session = UUID.randomUUID();
             when(queries.sessionExists(session)).thenReturn(true);
+            when(queries.sessionOnSale(session)).thenReturn(true);
 
             PricingQuery.Pricing result = pricing().resolve(session, null, 1_000_000);
 
@@ -120,6 +121,7 @@ class CatalogReadModelsTest {
         void ma_rong(String code) {
             UUID session = UUID.randomUUID();
             when(queries.sessionExists(session)).thenReturn(true);
+            when(queries.sessionOnSale(session)).thenReturn(true);
 
             assertThat(pricing().resolve(session, code, 0).discountVnd()).isZero();
         }
@@ -132,6 +134,7 @@ class CatalogReadModelsTest {
             when(promotions.ownerOfSession(session))
                     .thenReturn(java.util.Optional.of(new PromotionLookup.SessionOwner(UUID.randomUUID(), org)));
             when(promotions.findByCode(org, "GIAM50")).thenReturn(java.util.Optional.empty());
+            when(queries.sessionOnSale(session)).thenReturn(true);
 
             assertThatThrownBy(() -> pricing().resolve(session, "GIAM50", 1_000))
                     .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.errorCode())
@@ -164,6 +167,7 @@ class CatalogReadModelsTest {
             when(promotions.ownerOfSession(session))
                     .thenReturn(java.util.Optional.of(new PromotionLookup.SessionOwner(event, org)));
             when(promotions.findByCode(org, "giam10")).thenReturn(java.util.Optional.of(promo));
+            when(queries.sessionOnSale(session)).thenReturn(true);
 
             PricingQuery.Pricing result = pricing().resolve(session, "giam10", 1_000_000);
 
@@ -196,12 +200,43 @@ class CatalogReadModelsTest {
             when(promotions.ownerOfSession(session))
                     .thenReturn(java.util.Optional.of(new PromotionLookup.SessionOwner(UUID.randomUUID(), org)));
             when(promotions.findByCode(org, "HETHAN")).thenReturn(java.util.Optional.of(promo));
+            when(queries.sessionOnSale(session)).thenReturn(true);
 
             assertThatThrownBy(() -> pricing().resolve(session, "HETHAN", 1_000_000))
                     .isInstanceOfSatisfying(ApiException.class, e -> {
                         assertThat(e.errorCode()).isEqualTo(CatalogErrorCode.PROMOTION_INVALID);
                         assertThat(e.getMessage()).contains("hết hạn");
                     });
+        }
+
+        @Test
+        @DisplayName("sự kiện đã rút xuống hoặc đã huỷ: 409 EVENT_NOT_ON_SALE, không báo giá cho đơn mới")
+        void su_kien_khong_con_ban() {
+            // Đây là chốt đồng bộ: ordering hỏi giá TRƯỚC khi ghi đơn, nên từ chối ở đây là không
+            // có đơn mới nào cho một sự kiện đã huỷ — kể cả khi Inventory chưa kịp nhận tin.
+            UUID session = UUID.randomUUID();
+            when(queries.sessionExists(session)).thenReturn(true);
+            when(queries.sessionOnSale(session)).thenReturn(false);
+
+            assertThatThrownBy(() -> pricing().resolve(session, null, 1_000_000))
+                    .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.errorCode())
+                            .isEqualTo(CatalogErrorCode.EVENT_NOT_ON_SALE));
+        }
+
+        @Test
+        @DisplayName("có mã nhưng sự kiện đã rút xuống hoặc đã huỷ: vẫn 409 EVENT_NOT_ON_SALE, không xét mã")
+        void co_ma_nhung_su_kien_khong_con_ban() {
+            // Nhánh có mã đi đường tra khác (PromotionLookup) với nhánh không mã. Thiếu chốt ở đây thì
+            // chỉ cần gõ một mã bất kỳ là mua được vé của sự kiện đã huỷ.
+            UUID session = UUID.randomUUID();
+            when(promotions.ownerOfSession(session))
+                    .thenReturn(java.util.Optional.of(
+                            new PromotionLookup.SessionOwner(UUID.randomUUID(), UUID.randomUUID())));
+            when(queries.sessionOnSale(session)).thenReturn(false);
+
+            assertThatThrownBy(() -> pricing().resolve(session, "GIAM10", 1_000_000))
+                    .isInstanceOfSatisfying(ApiException.class, e -> assertThat(e.errorCode())
+                            .isEqualTo(CatalogErrorCode.EVENT_NOT_ON_SALE));
         }
 
         @Test

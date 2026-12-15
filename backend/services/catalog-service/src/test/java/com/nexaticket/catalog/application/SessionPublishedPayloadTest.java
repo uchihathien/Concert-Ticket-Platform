@@ -103,6 +103,8 @@ class SessionPublishedPayloadTest {
         assertThat(node.has("organizationId")).isTrue();
         assertThat(node.has("salesOpenAt")).isTrue();
         assertThat(node.has("salesCloseAt")).isTrue();
+        // Inventory so mốc này với mốc dừng bán; thiếu tên field là publish lại không mở bán lại.
+        assertThat(node.has("publishedAt")).isTrue();
         assertThat(node.path("limits").has("maxSeatedPerHold")).isTrue();
         assertThat(node.path("limits").has("maxTicketsPerCustomer")).isTrue();
 

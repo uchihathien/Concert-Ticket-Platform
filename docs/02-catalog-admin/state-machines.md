@@ -10,6 +10,24 @@ PUBLISHED --> CANCELLED : cancel (ops; refunds out of band)
 DRAFT --> CANCELLED : abandon
 ```
 
+### Rút xuống và huỷ đều dừng bán
+
+`unpublish` và `cancel` (từ `PUBLISHED`/`UNPUBLISHED`) không chỉ đổi trạng thái ở Catalog. Hai chốt
+chặn người mua mới, một đồng bộ và một bất đồng bộ:
+
+| Chốt | Ở đâu | Có hiệu lực |
+| --- | --- | --- |
+| Báo giá từ chối `409 EVENT_NOT_ON_SALE` | `GET /internal/sessions/{id}/pricing` — bước 3 của saga checkout | Ngay khi transaction rút/huỷ commit. Ordering bù trừ (nhả chỗ), **không ghi đơn**. |
+| `session.sales_halted` (mỗi suất một message, qua outbox) | Inventory ghi mốc dừng vào `session_sales_gate`; giữ chỗ mới nhận `409 SALES_CLOSED` | Sau độ trễ của hàng đợi. |
+
+Dừng bán **không đụng tới chỗ nào**: ghế đã bán, giữ chỗ đang sống và đặt chỗ đang chờ thanh toán
+giữ nguyên. Publish lại (`UNPUBLISHED --> PUBLISHED`) mở bán lại: `session.published` mang
+`publishedAt`, và Inventory coi suất là đang dừng khi và chỉ khi mốc dừng không cũ hơn mốc publish —
+nên kết quả không phụ thuộc thứ tự hai message tới nơi.
+
+Chưa nằm trong phạm vi này: đơn đã ở `AWAITING_PAYMENT` trước lúc huỷ vẫn nhận được tiền, và vé đã
+bán của sự kiện bị huỷ chưa được hoàn tự động.
+
 ## Seat map status
 
 ```text

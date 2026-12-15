@@ -60,6 +60,15 @@ queues:
     exchange: nexaticket.catalog
     routing_key: session.published
 
+  # Rút xuống / huỷ sự kiện: Inventory đóng cửa giữ chỗ của suất, không đụng ghế nào. Queue RIÊNG
+  # chứ không gộp vào queue trên: message publish mang hàng nghìn ghế và có thể mất vài giây để
+  # dựng, còn lệnh dừng bán thì phải có hiệu lực ngay — xếp sau một lần dựng tồn kho là vé của sự
+  # kiện đã huỷ vẫn bán thêm đúng bấy nhiêu giây. Hai queue không giữ thứ tự cho nhau, và không
+  # cần: mỗi message mang mốc của Catalog, mốc mới hơn thắng (V0102__session_sales_gate.sql).
+  - name: inventory.catalog.session-sales-halted
+    exchange: nexaticket.catalog
+    routing_key: session.sales_halted
+
   # --- G3+: đơn đã trả tiền, nhiều consumer độc lập trên cùng sự kiện ---
   - name: inventory.ordering.paid
     exchange: nexaticket.ordering

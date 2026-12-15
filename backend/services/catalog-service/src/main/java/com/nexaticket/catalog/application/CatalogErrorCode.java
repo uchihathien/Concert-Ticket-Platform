@@ -16,6 +16,14 @@ public enum CatalogErrorCode implements ErrorCode {
     PUBLISH_BLOCKED(409),
     EVENT_NOT_PUBLISHED(409),
     INVALID_EVENT_STATE(409),
+    /**
+     * Suất diễn có thật nhưng sự kiện của nó không còn bán: đã rút xuống hoặc đã huỷ.
+     *
+     * <p>Tách khỏi {@link #SESSION_NOT_FOUND}: suất vẫn tồn tại, vé đã bán vẫn còn nguyên — chỉ là
+     * không được mở thêm đơn mới. Ordering hỏi giá ở bước 3 của saga, nên đây là chốt đồng bộ
+     * chặn đơn mới ngay khoảnh khắc ban tổ chức bấm huỷ, không chờ message nào tới nơi.
+     */
+    EVENT_NOT_ON_SALE(409),
 
     // --- Khung concert của nền tảng --------------------------------------
 

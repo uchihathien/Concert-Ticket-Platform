@@ -17,6 +17,11 @@ import org.springframework.stereotype.Service;
  * Ranh giới ấy là điều làm cho giá không can thiệp được từ phía khách: request tạo đơn chỉ mang
  * {@code holdId}, không mang tiền.
  *
+ * <p><b>Chỉ báo giá cho sự kiện đang bán.</b> Sự kiện đã rút xuống hoặc đã huỷ nhận
+ * {@code EVENT_NOT_ON_SALE}; ordering coi mọi lỗi 4xx khác {@code PROMOTION_INVALID} là bước 3 thất
+ * bại và bù trừ — nhả chỗ, không ghi đơn. Đó là thứ làm cho nút "huỷ sự kiện" có hiệu lực ngay, chứ
+ * không phải sau khi một message tới được Inventory.
+ *
  * <p><b>Hoa hồng đến từ cấu hình nền tảng, không từ database.</b> Ở MVP mọi tổ chức chung một tỷ
  * lệ (custodial-funds.md §N1). Khi có hợp đồng riêng theo tổ chức thì chỗ đọc sẽ đổi, còn hợp đồng
  * với Ordering thì không — nó vẫn hỏi đúng một câu và nhận đúng hai con số.
@@ -69,11 +74,14 @@ public class PricingQuery {
             if (!queries.sessionExists(eventSessionId)) {
                 throw new ApiException(CatalogErrorCode.SESSION_NOT_FOUND, "Event session not found");
             }
+            requireOnSale(eventSessionId);
             return new Pricing(properties.commissionBps(), 0L);
         }
         PromotionLookup.SessionOwner owner = promotions
                 .ownerOfSession(eventSessionId)
                 .orElseThrow(() -> new ApiException(CatalogErrorCode.SESSION_NOT_FOUND, "Event session not found"));
+        // Trước khi xét mã: sự kiện không còn bán thì mã đúng hay sai cũng không đổi được câu trả lời.
+        requireOnSale(eventSessionId);
         Promotion promotion = promotions
                 .findByCode(owner.organizationId(), promotionCode)
                 .orElseThrow(() -> invalid("Mã khuyến mãi không tồn tại"));
@@ -86,6 +94,16 @@ public class PricingQuery {
                 properties.commissionBps(),
                 applied.discountVnd(),
                 new AppliedPromotion(promotion.id(), terms.code(), terms.usageLimit(), terms.perCustomerLimit()));
+    }
+
+    /**
+     * Chốt đồng bộ cho "huỷ/rút thì dừng bán". Message sang Inventory đi qua hàng đợi và có độ trễ;
+     * câu hỏi giá này thì không, và ordering hỏi nó trước khi ghi đơn.
+     */
+    private void requireOnSale(UUID eventSessionId) {
+        if (!queries.sessionOnSale(eventSessionId)) {
+            throw new ApiException(CatalogErrorCode.EVENT_NOT_ON_SALE, "Event is not on sale");
+        }
     }
 
     private static ApiException invalid(String reason) {
