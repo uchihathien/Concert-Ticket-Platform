@@ -45,6 +45,15 @@ const MIX = (() => {
   return { seat: m.seat / total, list: (m.seat + m.list) / total, detail: (m.seat + m.list + m.detail) / total };
 })();
 
+// SEAT_SYNC=full (mặc định): mọi lượt xem sơ đồ tải bản đầy đủ — cách client cũ làm.
+// SEAT_SYNC=delta: như client mới — người vừa mở trang (FULL_SHARE, mặc định 10%) tải bản đầy đủ, còn
+// lại chỉ hỏi /seats/changes?since=V với V là version client thấy cách đây ~DELTA_LAG_S giây (mặc định
+// 10, đúng nhịp làm mới của trình duyệt). Đọc thẳng database cả hai đường, không có cache nào ở giữa.
+const SEAT_SYNC = __ENV.SEAT_SYNC || 'full';
+if (!['full', 'delta'].includes(SEAT_SYNC)) fail(`SEAT_SYNC phải là full hoặc delta, nhận ${SEAT_SYNC}`);
+const FULL_SHARE = Number(__ENV.FULL_SHARE || 0.1);
+const DELTA_LAG_MS = Number(__ENV.DELTA_LAG_S || 10) * 1000;
+
 const serverErrors = new Rate('server_errors');
 const rateLimited = new Counter('rate_limited_429');
 const holdsWon = new Counter('holds_won');
@@ -85,7 +94,7 @@ for (const rate of STEPS) {
   thresholds[`rate_limited_429{step:${step}}`] = ['count>=0'];
   thresholds[`dropped_iterations{scenario:${step}}`] = ['count>=0'];
   thresholds[`iterations{step:${step}}`] = ['count>=0'];
-  for (const name of ['seat_map', 'events_list', 'event_detail', 'place_hold']) {
+  for (const name of ['seat_map', 'seat_changes', 'events_list', 'event_detail', 'place_hold']) {
     thresholds[`http_req_duration{step:${step},name:${name}}`] = ['p(95)<600000'];
   }
 }
@@ -106,7 +115,47 @@ export function setup() {
   const all = map.json('seats') || [];
   const seats = all.filter((s) => s.status === 'AVAILABLE').map((s) => s.id);
   if (seats.length < 100) fail(`Suất ${target.sessionId} chỉ còn ${seats.length} ghế trống`);
-  return { ...target, seats, seatCount: all.length };
+  return { ...target, seats, seatCount: all.length, version: map.json('availabilityVersion') };
+}
+
+// Các version VU này đã thấy, kèm thời điểm — để hỏi phần thay đổi từ version "cách đây DELTA_LAG".
+const seen = [];
+
+function observe(version) {
+  if (typeof version !== 'number') return;
+  seen.push([Date.now(), version]);
+  if (seen.length > 64) seen.shift();
+}
+
+function sinceVersion(data) {
+  const cutoff = Date.now() - DELTA_LAG_MS;
+  let since = seen.length ? seen[0][1] : data.version;
+  for (const [t, v] of seen) {
+    if (t > cutoff) break;
+    since = v;
+  }
+  return since;
+}
+
+function viewSeatMap(data, base) {
+  if (SEAT_SYNC === 'delta' && Math.random() >= FULL_SHARE) {
+    const res = http.get(`${BASE_URL}/v1/sessions/${data.sessionId}/seats/changes?since=${sinceVersion(data)}`, {
+      headers: { ...base, 'Accept-Encoding': 'gzip' },
+      tags: { name: 'seat_changes' },
+      timeout: TIMEOUT,
+      responseType: 'text',
+    });
+    check(res, { 'phần thay đổi 2xx': (r) => record(r) });
+    if (res.status === 200) observe(res.json('availabilityVersion'));
+    return;
+  }
+  // Trình duyệt luôn gửi Accept-Encoding; thiếu dòng này là đo sơ đồ ghế không nén — sai thực tế.
+  const res = http.get(`${BASE_URL}/v1/sessions/${data.sessionId}/seats`, {
+    headers: { ...base, 'Accept-Encoding': 'gzip' },
+    tags: { name: 'seat_map' },
+    timeout: TIMEOUT,
+  });
+  check(res, { 'sơ đồ ghế 2xx/304': (r) => record(r) });
 }
 
 const QUERIES = ['', 'concert', 'rock', 'Hà Nội', 'jazz'];
@@ -131,13 +180,7 @@ export default function (data) {
   const t0 = Date.now();
 
   if (roll < MIX.seat) {
-    // Trình duyệt luôn gửi Accept-Encoding; thiếu dòng này là đo sơ đồ ghế không nén — sai thực tế.
-    const res = http.get(`${BASE_URL}/v1/sessions/${data.sessionId}/seats`, {
-      headers: { ...base, 'Accept-Encoding': 'gzip' },
-      tags: { name: 'seat_map' },
-      timeout: TIMEOUT,
-    });
-    check(res, { 'sơ đồ ghế 2xx/304': (r) => record(r) });
+    viewSeatMap(data, base);
   } else if (roll < MIX.list) {
     const q = QUERIES[Math.floor(Math.random() * QUERIES.length)];
     const res = http.get(`${BASE_URL}/v1/events?size=20&query=${encodeURIComponent(q)}`, {
@@ -171,6 +214,7 @@ export default function (data) {
     check(res, { 'giữ ghế 201/409': () => ok });
     if (res.status === 201) {
       holdsWon.add(1);
+      observe(res.json('availabilityVersion'));
       // Nhả ngay: giữ cho số ghế trống ổn định suốt bài test, và đo luôn đường nhả.
       const rel = http.del(`${BASE_URL}/v1/holds/${res.json('holdId')}`, null, {
         headers: authHeaders(token, base),

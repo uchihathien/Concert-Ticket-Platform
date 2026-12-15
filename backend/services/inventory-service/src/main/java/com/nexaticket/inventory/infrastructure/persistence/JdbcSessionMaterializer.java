@@ -80,6 +80,16 @@ public class JdbcSessionMaterializer implements SessionMaterializer {
         if (!Boolean.TRUE.equals(inserted)) {
             int moved = syncSeatPositions(manifest);
             int repriced = syncUnsoldPrices(manifest);
+            if (moved + repriced > 0) {
+                // Chỗ đổi giá/toạ độ đã được đặt status_version = NULL; tăng version để client đang mở sơ đồ thấy
+                // giá mới — qua ETag của GET /seats lẫn qua GET /seats/changes. Không tăng thì client giữ ETag cũ
+                // nhận 304 và tiếp tục thấy giá cũ tới lần giữ chỗ kế tiếp của suất.
+                jdbc.queryForObject(
+                        JdbcSessionInventoryRepository.BUMP_VERSION_SQL,
+                        Long.class,
+                        manifest.eventSessionId(),
+                        manifest.eventSessionId());
+            }
             log.info(
                     "Suất {} đã có tồn kho: đã đồng bộ lại cửa bán, trần mua vé, toạ độ {} chỗ và giá {} chỗ chưa bán, "
                             + "không dựng lại chỗ",
@@ -159,7 +169,7 @@ public class JdbcSessionMaterializer implements SessionMaterializer {
         // tức là không hàng nào khớp, và câu lệnh âm thầm không làm gì.
         int[] affected = jdbc.batchUpdate(
                 """
-                UPDATE session_seats SET pos_x = ?, pos_y = ?
+                UPDATE session_seats SET pos_x = ?, pos_y = ?, status_version = NULL
                  WHERE event_session_id = ? AND seat_code = ?
                    AND (pos_x IS DISTINCT FROM ? OR pos_y IS DISTINCT FROM ?)
                 """,
@@ -200,7 +210,7 @@ public class JdbcSessionMaterializer implements SessionMaterializer {
         if (!rows.isEmpty()) {
             changed += java.util.Arrays.stream(jdbc.batchUpdate(
                             """
-                            UPDATE session_seats SET price_vnd = ?, ticket_type_name = ?
+                            UPDATE session_seats SET price_vnd = ?, ticket_type_name = ?, status_version = NULL
                              WHERE event_session_id = ? AND seat_code = ?
                                AND status IN ('AVAILABLE', 'BLOCKED')
                                AND (price_vnd IS DISTINCT FROM ? OR ticket_type_name IS DISTINCT FROM ?)
@@ -212,7 +222,7 @@ public class JdbcSessionMaterializer implements SessionMaterializer {
         for (StandingBlock block : manifest.standingBlocks()) {
             changed += jdbc.update(
                     """
-                    UPDATE session_seats SET price_vnd = ?, ticket_type_name = ?
+                    UPDATE session_seats SET price_vnd = ?, ticket_type_name = ?, status_version = NULL
                      WHERE event_session_id = ? AND zone_code = ? AND admission_type = 'STANDING'
                        AND status IN ('AVAILABLE', 'BLOCKED')
                        AND (price_vnd IS DISTINCT FROM ? OR ticket_type_name IS DISTINCT FROM ?)

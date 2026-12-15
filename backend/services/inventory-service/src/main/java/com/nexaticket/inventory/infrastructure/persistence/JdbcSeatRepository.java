@@ -73,7 +73,7 @@ public class JdbcSeatRepository implements SeatRepository {
         return jdbc.update(
                 """
                 UPDATE session_seats
-                   SET status = 'HELD', holder_user_id = ?
+                   SET status = 'HELD', holder_user_id = ?, status_version = NULL
                  WHERE event_session_id = ? AND id = ANY(?) AND status = 'AVAILABLE'
                 """,
                 ps -> {
@@ -105,12 +105,20 @@ public class JdbcSeatRepository implements SeatRepository {
         if (picked.isEmpty()) {
             return List.of();
         }
-        jdbc.update("UPDATE session_seats SET status = 'HELD', holder_user_id = ? WHERE id = ANY(?)", ps -> {
+        jdbc.update(HOLD_PICKED, ps -> {
             ps.setObject(1, userId);
             ps.setArray(2, UuidArrays.of(ps, picked));
         });
         return picked;
     }
+
+    /**
+     * Mọi UPDATE đổi trạng thái đặt {@code status_version = NULL}: "đã đổi, chưa có version". Bước tăng version
+     * ở cuối giao dịch ({@link JdbcSessionInventoryRepository#bumpAvailabilityVersion}) gán số cho chúng. Quên
+     * dòng này ở một câu UPDATE thì đường đồng bộ phần thay đổi bỏ sót đúng loại thay đổi đó. Xem V0105.
+     */
+    private static final String HOLD_PICKED =
+            "UPDATE session_seats SET status = 'HELD', holder_user_id = ?, status_version = NULL WHERE id = ANY(?)";
 
     @Override
     public List<UUID> allocateSeatedInZone(UUID eventSessionId, String zoneCode, int quantity, UUID userId) {
@@ -137,7 +145,7 @@ public class JdbcSeatRepository implements SeatRepository {
         if (picked.isEmpty()) {
             return List.of();
         }
-        jdbc.update("UPDATE session_seats SET status = 'HELD', holder_user_id = ? WHERE id = ANY(?)", ps -> {
+        jdbc.update(HOLD_PICKED, ps -> {
             ps.setObject(1, userId);
             ps.setArray(2, UuidArrays.of(ps, picked));
         });
@@ -161,7 +169,8 @@ public class JdbcSeatRepository implements SeatRepository {
         }
         // holder_user_id phải được đặt cùng lúc với status: ck_holder_matches_status từ chối SOLD không có holder.
         return jdbc.update(
-                "UPDATE session_seats SET status = 'SOLD', holder_user_id = ? WHERE id = ANY(?) AND status = 'AVAILABLE'",
+                "UPDATE session_seats SET status = 'SOLD', holder_user_id = ?, status_version = NULL"
+                        + " WHERE id = ANY(?) AND status = 'AVAILABLE'",
                 ps -> {
                     ps.setObject(1, userId);
                     ps.setArray(2, UuidArrays.of(ps, seatIds));
@@ -180,7 +189,8 @@ public class JdbcSeatRepository implements SeatRepository {
             return 0;
         }
         String holderClause = keepHolder ? "" : ", holder_user_id = NULL";
-        String sql = "UPDATE session_seats SET status = ?" + holderClause + " WHERE id = ANY(?) AND status = ANY(?)";
+        String sql = "UPDATE session_seats SET status = ?, status_version = NULL" + holderClause
+                + " WHERE id = ANY(?) AND status = ANY(?)";
         return jdbc.update(sql, ps -> {
             ps.setString(1, target);
             ps.setArray(2, UuidArrays.of(ps, seatIds));
@@ -223,20 +233,58 @@ public class JdbcSeatRepository implements SeatRepository {
                  WHERE event_session_id = ? AND admission_type = 'SEATED'
                  ORDER BY zone_code, row_label, seat_label
                 """,
-                (rs, i) -> new SeatRow(
-                        rs.getObject("id", UUID.class),
-                        rs.getString("seat_code"),
-                        rs.getString("zone_code"),
-                        rs.getString("section_label"),
-                        rs.getString("row_label"),
-                        rs.getString("seat_label"),
-                        rs.getBigDecimal("pos_x"),
-                        rs.getBigDecimal("pos_y"),
-                        rs.getObject("ticket_type_id", UUID.class),
-                        rs.getString("ticket_type_name"),
-                        rs.getLong("price_vnd"),
-                        rs.getString("status")),
+                JdbcSeatRepository::seatRow,
                 eventSessionId);
+    }
+
+    /**
+     * Chỗ ngồi đã đổi sau {@code sinceVersion} — đi theo idx_seat_status_version, đọc đúng số chỗ đã đổi thay vì
+     * cả suất. {@code IS NULL}: chỗ đã đổi mà chưa được gán version (reserve/settle không tăng version, hoặc giao
+     * dịch đang chạy — cái sau không thấy được trong snapshot nên vô hại).
+     */
+    @Override
+    public List<SeatRow> seatedRowsChangedSince(UUID eventSessionId, long sinceVersion) {
+        return jdbc.query(
+                """
+                SELECT id, seat_code, zone_code, section_label, row_label, seat_label,
+                       pos_x, pos_y, ticket_type_id, ticket_type_name, price_vnd, status
+                  FROM session_seats
+                 WHERE event_session_id = ? AND admission_type = 'SEATED'
+                   AND (status_version > ? OR status_version IS NULL)
+                """,
+                JdbcSeatRepository::seatRow,
+                eventSessionId,
+                sinceVersion);
+    }
+
+    @Override
+    public boolean standingChangedSince(UUID eventSessionId, long sinceVersion) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                """
+                SELECT EXISTS (
+                    SELECT 1 FROM session_seats
+                     WHERE event_session_id = ? AND admission_type = 'STANDING'
+                       AND (status_version > ? OR status_version IS NULL))
+                """,
+                Boolean.class,
+                eventSessionId,
+                sinceVersion));
+    }
+
+    private static SeatRow seatRow(java.sql.ResultSet rs, int i) throws java.sql.SQLException {
+        return new SeatRow(
+                rs.getObject("id", UUID.class),
+                rs.getString("seat_code"),
+                rs.getString("zone_code"),
+                rs.getString("section_label"),
+                rs.getString("row_label"),
+                rs.getString("seat_label"),
+                rs.getBigDecimal("pos_x"),
+                rs.getBigDecimal("pos_y"),
+                rs.getObject("ticket_type_id", UUID.class),
+                rs.getString("ticket_type_name"),
+                rs.getLong("price_vnd"),
+                rs.getString("status"));
     }
 
     @Override

@@ -29,7 +29,8 @@ public class GatewaySecurityConfig {
                 .cors(Customizer.withDefaults())
                 .authorizeExchange(exchange -> exchange.pathMatchers("/actuator/health/**", "/actuator/info")
                         .permitAll()
-                        .pathMatchers(HttpMethod.GET, "/v1/events/**", "/v1/sessions/*/seats")
+                        .pathMatchers(
+                                HttpMethod.GET, "/v1/events/**", "/v1/sessions/*/seats", "/v1/sessions/*/seats/changes")
                         .permitAll()
                         // Màn đăng nhập nhân viên hỏi trạng thái tài khoản khi chưa có token.
                         .pathMatchers(HttpMethod.GET, "/v1/staff-accounts/status")

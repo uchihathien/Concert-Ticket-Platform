@@ -119,6 +119,7 @@ class GatewaySecurityTest {
             "GET,  /v1/events/dem-nhac-mua-thu",
             "GET,  /v1/events/dem-nhac-mua-thu/floor-plan",
             "GET,  /v1/sessions/0f8c/seats",
+            "GET,  /v1/sessions/0f8c/seats/changes",
             "POST, /api/billing/bank/webhook",
             "GET,  /actuator/health",
             "GET,  /actuator/health/liveness",

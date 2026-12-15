@@ -132,7 +132,8 @@ public class SecurityAutoConfiguration {
                         .permitAll()
                         .requestMatchers("/actuator/health/**", "/actuator/info")
                         .permitAll()
-                        .requestMatchers(HttpMethod.GET, "/v1/events/**", "/v1/sessions/*/seats")
+                        .requestMatchers(
+                                HttpMethod.GET, "/v1/events/**", "/v1/sessions/*/seats", "/v1/sessions/*/seats/changes")
                         .permitAll() // catalog and seat maps are public; hold operations remain authenticated
                         .requestMatchers(HttpMethod.GET, "/v1/staff-accounts/status")
                         // Màn đăng nhập của app nhân viên hỏi "bị khoá hay hết hạn" ngay SAU khi Keycloak

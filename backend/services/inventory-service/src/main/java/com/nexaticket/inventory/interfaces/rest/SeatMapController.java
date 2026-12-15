@@ -1,9 +1,12 @@
 // SPDX-License-Identifier: UNLICENSED
 package com.nexaticket.inventory.interfaces.rest;
 
+import com.nexaticket.inventory.application.query.SeatMapChangesView;
 import com.nexaticket.inventory.application.query.SeatMapView;
 import com.nexaticket.inventory.application.query.SeatQueries;
 import com.nexaticket.platform.security.tenant.TenantContext;
+import com.nexaticket.platform.web.error.ApiException;
+import com.nexaticket.platform.web.error.ErrorCode;
 import java.util.UUID;
 import org.springframework.http.CacheControl;
 import org.springframework.http.ResponseEntity;
@@ -11,6 +14,7 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 /**
@@ -58,6 +62,23 @@ public class SeatMapController {
                 .eTag(etagOf(view.availabilityVersion(), viewerId))
                 .cacheControl(CacheControl.noCache())
                 .body(view);
+    }
+
+    /**
+     * Phần thay đổi kể từ version client đang có. Client tải {@link #seats} một lần, sau đó chỉ hỏi đường này:
+     * mỗi lần đọc đúng số chỗ đã đổi (thường vài chục) thay vì cả suất (hàng nghìn), thẳng từ PostgreSQL theo index.
+     *
+     * <p>{@code no-store}: mỗi câu trả lời chỉ đúng với một {@code since}, không có gì để cache trung gian giữ lại.
+     */
+    @GetMapping("/{eventSessionId}/seats/changes")
+    public ResponseEntity<SeatMapChangesView> seatChanges(
+            @PathVariable UUID eventSessionId, @RequestParam("since") long sinceVersion) {
+        if (sinceVersion < 0) {
+            throw new ApiException(ErrorCode.Common.VALIDATION_FAILED, "since must be >= 0");
+        }
+        return ResponseEntity.ok()
+                .cacheControl(CacheControl.noStore())
+                .body(queries.seatMapChanges(eventSessionId, sinceVersion, currentUserOrNull()));
     }
 
     /**

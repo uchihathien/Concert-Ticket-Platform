@@ -19,8 +19,11 @@
 | Production (`t3.xlarge`) có chịu được 30.000 không? | **Không** (suy luận, chưa đo trên production). Máy production yếu hơn laptop thử nghiệm (4 vCPU burstable so với 6 nhân/12 luồng) và còn gánh thêm Ollama, Keycloak, 13 JVM và 4 app Next trên cùng một máy. Ước lượng trần là **vài nghìn người dùng đồng thời**, thấp hơn 30.000 khoảng một bậc độ lớn. |
 | Nút cổ chai đầu tiên là gì? | **PostgreSQL (CPU)**: mọi request đọc đều truy vấn thẳng cơ sở dữ liệu, không có tầng cache. Sơ đồ ghế đọc lại toàn bộ 4.792 ghế mỗi lần. Postgres dùng tới **4–5 nhân CPU** trong khi các JVM còn dư. |
 
-Muốn chịu được 30.000 người cần làm các việc ở mục 8: cache sơ đồ ghế và catalog, thêm phòng chờ ảo cho sự kiện
-nóng, và tách Postgres khỏi máy chung.
+Muốn chịu được 30.000 người cần làm các việc ở mục 8: giảm số dòng mỗi lần đọc sơ đồ ghế và catalog, thêm phòng chờ ảo
+cho sự kiện nóng, và tách Postgres khỏi máy chung.
+
+**Cập nhật sau tối ưu (mục 5.6):** sơ đồ ghế giờ đồng bộ theo phần thay đổi, đọc thẳng SQL, không cache. Trên cùng
+laptop, trần tăng từ khoảng 260 lên khoảng **500 request/giây** và lỗi máy chủ về **0%**. Vẫn chưa tới 30.000 người.
 
 ## 2. Test bằng gì
 
@@ -145,6 +148,57 @@ chung một wifi sự kiện chỉ được chia nhau 50 request/giây** (mục 
 | k6 | 35% | 1,3 GB |
 | **CPU tổng của máy** | **100%** từ bậc 200 | RAM trống thấp nhất ~1 GB |
 
+### 5.6 Sau tối ưu: sơ đồ ghế đồng bộ theo phần thay đổi, đọc thẳng SQL, không cache
+
+Nhánh `perf/so-do-ghe-dong-bo-delta`. Không thêm tầng cache nào: mọi lần đọc vẫn truy vấn thẳng PostgreSQL trong
+transaction, nên ghế vừa bán hay giá vừa sửa đều hiện ngay ở lần hỏi kế tiếp. Cái thay đổi là **lượng dòng mỗi lần đọc**:
+
+- Client tải bản đầy đủ `GET /v1/sessions/{id}/seats` **một lần** khi mở trang. Những lần làm mới sau chỉ gọi
+  `GET /v1/sessions/{id}/seats/changes?since=V` và nhận đúng những ghế đã đổi sau version `V`, cùng vé đứng (nếu đổi)
+  và hạn mức mua của người xem.
+- Cột mới `session_seats.status_version` (migration `V0105`) cùng index `(event_session_id, status_version)`. Mọi câu
+  lệnh đổi trạng thái, giá hay toạ độ đặt cột này về `NULL`. Bước tăng `availability_version` ở cuối mỗi transaction
+  ghi version mới vào các dòng `NULL` đó, **trong cùng câu lệnh**. Khoá hàng `session_inventory` giữ tới COMMIT nên
+  version tăng đúng thứ tự commit. Câu đọc lấy `status_version > V OR status_version IS NULL`, nên bắt được cả
+  reserve/settle (hai đường cố ý không tăng version).
+- Đọc version và các ghế trong **một snapshot** (`REPEATABLE READ`, chỉ đọc). Hai snapshot thì client có thể nhận
+  version mới mà thiếu ghế của transaction commit chen giữa, và mất hẳn thay đổi đó.
+- Publish lại với giá mới giờ cũng tăng version. Trước đây không tăng, nên client giữ ETag cũ nhận 304 và thấy giá cũ.
+
+**Trên PostgreSQL** (pgbench, 8 client, 20 s, suất `bigbang-my-dinh` 2.692 ghế ngồi, 16 ghế đổi kể từ `since`):
+
+| Câu truy vấn | Truy vấn/giây | Độ trễ trung bình |
+| --- | ---: | ---: |
+| Bản đầy đủ (mọi ghế ngồi) | 497 | 16,1 ms |
+| Phần thay đổi (`EXPLAIN`: chỉ quét index, 25 buffer, 0,095 ms) | **26.712** | **0,3 ms** |
+
+**Toàn hệ thống** (k6, cùng tỉ lệ thao tác ở mục 3, bậc 200 → 1.500 request/giây, 60 s mỗi bậc). Chế độ cũ: mọi lượt
+xem sơ đồ tải bản đầy đủ. Chế độ mới (`SEAT_SYNC=delta`): 10% lượt xem là người vừa mở trang và tải bản đầy đủ, 90% chỉ
+hỏi phần thay đổi với `since` là version client thấy cách đây khoảng 10 giây. Lượt chế độ cũ được chạy lại sau khi JVM
+đã nóng; bảng dưới lấy lượt nóng đó.
+
+| Bậc | Cũ: request/giây phục vụ được | Cũ: p95 | Cũ: lỗi máy chủ | Mới: request/giây phục vụ được | Mới: p95 | Mới: lỗi máy chủ |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| 200 | 242 | 4,4 s | 0% | 257 | 1,4 s | 0% |
+| 400 | 262 | 10,0 s | 16,0% | **501** | **1,2 s** | **0%** |
+| 800 | 254 | 10,0 s | 44,4% | 530 | 4,0 s | 0% |
+| 1.500 | 264 | 9,1 s | 1,0% | 471 | 4,8 s | 0% |
+
+(Request/giây gồm cả lượt nhả ghế đi kèm mỗi lượt giữ thành công, nên có thể vượt mục tiêu của bậc.)
+
+- **Trần gần gấp đôi**: từ khoảng 260 lên khoảng 500 request/giây, cùng một laptop, cùng mức CPU.
+- **Lỗi máy chủ từ 15,4% (cả lượt) về 0%.** Ở chế độ cũ, gateway còn bắt đầu từ chối kết nối khi quá tải.
+- **Giữ ghế nhanh hơn**, dù mỗi lượt giữ có thêm một câu `UPDATE`: p95 từ 5,2–10 s xuống 1,4–5,1 s, vì Postgres không
+  còn bận đọc lại hàng nghìn dòng cho mỗi lượt xem sơ đồ. Số lượt giữ thành công tăng từ 6.708 lên 16.455.
+- **Dữ liệu tải về giảm** từ 1,46 GB xuống 0,86 GB, trong khi số request phục vụ được tăng 72% (61.334 → 105.516).
+- Từ bậc 800 vẫn có lượt bị bỏ (41–72%): CPU của laptop vẫn là trần (k6 chạy chung máy). 30.000 người vẫn cần các việc
+  khác ở mục 8, nhưng không còn request nào lỗi.
+- Đúng đắn sau các lượt: 0 ghế bị hai lượt giữ cùng lúc, 0 ghế `HELD` không có lượt giữ còn hiệu lực, 0 dòng kẹt ở
+  `status_version = NULL`. Test `SeatMapChangesIT` có ca 60 người giữ/nhả đồng thời trong khi một client liên tục hỏi
+  phần thay đổi; bản gộp luôn khớp bản đầy đủ đọc lại từ đầu.
+
+Lượt chế độ cũ đầu tiên chạy ngay sau khi khởi động JVM nên tệ hơn (bậc 200 có 64% lỗi do timeout); không dùng số đó.
+
 ## 6. Điểm nghẽn
 
 1. **Mọi request đọc đều xuống PostgreSQL, không có cache.**
@@ -186,10 +240,8 @@ Milestone 03 thì phải chạy lại trên staging cùng cấu hình (mục 9).
 
 ## 8. Khuyến nghị (theo thứ tự lợi ích / công sức)
 
-1. **Cache sơ đồ ghế theo (suất, `availabilityVersion`)** trong bộ nhớ hoặc Redis, kèm bản đã nén sẵn: mọi khách ẩn danh
-   cùng version nhận chung một bản, không đọc lại hàng nghìn dòng mỗi request. Tốt hơn nữa: gửi sơ đồ tĩnh (vị trí,
-   hạng vé) một lần qua CDN, rồi chỉ gửi **trạng thái ghế dạng gọn** (bitmap hoặc danh sách ghế đã giữ/bán), hoặc đẩy
-   thay đổi qua realtime-gateway thay vì cho khách hỏi lại liên tục.
+1. ~~Cache sơ đồ ghế~~ **Đã làm theo cách khác (mục 5.6):** sơ đồ ghế đồng bộ theo phần thay đổi, đọc thẳng SQL theo
+   index, không cache. Bước tiếp theo nếu cần: đẩy phần thay đổi qua realtime-gateway thay vì để khách hỏi lại.
 2. **Cache catalog công khai** (danh sách, chi tiết, danh sách thành phố) với TTL 5–30 giây, trong service hoặc bằng
    micro-cache của nginx. Dữ liệu này hầu như không đổi trong lúc mở bán.
 3. **Phòng chờ ảo cho sự kiện nóng**: cho vào trang chọn ghế theo nhịp mà hệ thống chịu được (ví dụ vài trăm người mỗi
@@ -236,12 +288,17 @@ docker compose -f deploy/compose/infra.yml up -d postgres redis rabbitmq keycloa
 k6 run -e TOKENS_FILE=$PWD/tokens.txt -e SESSION_ID=<suất đang mở bán> -e EVENT_SLUG=<slug> \
        -e STEP_DUR=75s load-tests/k6/surge-30k.js
 
+# 3b. So sánh sơ đồ ghế cũ / mới (mục 5.6); cấp token mới trước mỗi lượt
+k6 run ... -e STEPS=200,400,800,1500 -e STEP_DUR=60s -e SEAT_SYNC=full  load-tests/k6/surge-30k.js
+k6 run ... -e STEPS=200,400,800,1500 -e STEP_DUR=60s -e SEAT_SYNC=delta load-tests/k6/surge-30k.js
+
 # 4. Chỉ catalog / chung một IP
 k6 run ... -e MIX=list:50,detail:50 -e STEPS=300,600,1200,2400 -e STEP_DUR=45s load-tests/k6/surge-30k.js
 k6 run ... -e MIX=list:50,detail:50 -e SAME_IP=1 -e STEPS=200 -e STEP_DUR=30s load-tests/k6/surge-30k.js
 ```
 
 Biến của `surge-30k.js`: `STEPS` (danh sách request/giây), `STEP_DUR`, `MIX` (`seat|list|detail|hold`), `USERS`
-(mặc định 30.000), `MAX_VUS` (1.200), `REQ_TIMEOUT` (10s), `SAME_IP=1`, `SUMMARY_FILE`. Tóm tắt JSON có số đo riêng
+(mặc định 30.000), `MAX_VUS` (1.200), `REQ_TIMEOUT` (10s), `SAME_IP=1`, `SUMMARY_FILE`, `SEAT_SYNC` (`full` mặc
+định, hoặc `delta`), `FULL_SHARE` (0,1: tỉ lệ lượt xem tải bản đầy đủ ở chế độ `delta`), `DELTA_LAG_S` (10). Tóm tắt JSON có số đo riêng
 cho từng bậc (`http_req_duration{step:r800}`, `dropped_iterations{scenario:r800}`…).
 `lib/common.js` từ chối mọi host không phải localhost/staging/test, nên script không thể vô tình bắn vào production.

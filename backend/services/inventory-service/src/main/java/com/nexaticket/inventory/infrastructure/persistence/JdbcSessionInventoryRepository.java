@@ -80,18 +80,35 @@ public class JdbcSessionInventoryRepository implements SessionInventoryRepositor
         return version == null ? 0L : version;
     }
 
+    /**
+     * Tăng version của suất VÀ gán version đó cho mọi chỗ đã đổi trong giao dịch này ({@code status_version IS
+     * NULL}, do các UPDATE của {@link JdbcSeatRepository} đặt) — một câu lệnh, một vòng mạng.
+     *
+     * <p>Hàng {@code session_inventory} bị khoá tới COMMIT, nên version tăng đúng theo thứ tự commit: người đọc thấy
+     * version V thì mọi thay đổi commit sau sẽ mang version lớn hơn V. Đó là điều làm cho
+     * {@code GET …/seats/changes?since=V} không bỏ sót gì (V0105). CTE con thấy được các chỗ NULL do chính giao
+     * dịch này đặt ở câu trước; chỗ NULL chưa commit của giao dịch khác thì không thấy, và không phải chờ khoá.
+     */
+    static final String BUMP_VERSION_SQL =
+            """
+            WITH bumped AS (
+                UPDATE session_inventory
+                   SET availability_version = nextval('availability_version_seq')
+                 WHERE event_session_id = ?
+                RETURNING availability_version
+            ), stamped AS (
+                UPDATE session_seats
+                   SET status_version = (SELECT availability_version FROM bumped)
+                 WHERE event_session_id = ? AND status_version IS NULL
+                   AND EXISTS (SELECT 1 FROM bumped)
+            )
+            SELECT availability_version FROM bumped
+            """;
+
     @Override
     public long bumpAvailabilityVersion(UUID eventSessionId) {
         Long version = jdbc
-                .query(
-                        """
-                        UPDATE session_inventory
-                           SET availability_version = nextval('availability_version_seq')
-                         WHERE event_session_id = ?
-                        RETURNING availability_version
-                        """,
-                        (rs, i) -> rs.getLong("availability_version"),
-                        eventSessionId)
+                .query(BUMP_VERSION_SQL, (rs, i) -> rs.getLong("availability_version"), eventSessionId, eventSessionId)
                 .stream()
                 .findFirst()
                 .orElseThrow(() -> new IllegalStateException("Không có tồn kho cho suất " + eventSessionId));
