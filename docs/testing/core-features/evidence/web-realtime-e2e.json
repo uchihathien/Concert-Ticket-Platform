@@ -1,0 +1,48 @@
+{
+  "url": "http://localhost:3000/booking/9516839b-b91a-422c-bac1-48051c2afb7c?event=nha-hat-kich-idecaf-12-ba-mu-2",
+  "rounds": [
+    {
+      "holdStatus": 201,
+      "availableBefore": 181,
+      "refetchAfterMs": 274,
+      "uiChangedAfterMs": 297
+    },
+    {
+      "holdStatus": 201,
+      "availableBefore": 181,
+      "refetchAfterMs": 156,
+      "uiChangedAfterMs": 175
+    },
+    {
+      "holdStatus": 201,
+      "availableBefore": 181,
+      "refetchAfterMs": 92,
+      "uiChangedAfterMs": 112
+    },
+    {
+      "holdStatus": 201,
+      "availableBefore": 181,
+      "refetchAfterMs": 106,
+      "uiChangedAfterMs": 113
+    },
+    {
+      "holdStatus": 201,
+      "availableBefore": 181,
+      "refetchAfterMs": 130,
+      "uiChangedAfterMs": 137
+    }
+  ],
+  "websocketsOpened": [
+    "ws://localhost:3000/_next/webpack-hmr",
+    "ws://localhost:3000/_next/webpack-hmr",
+    "ws://localhost:8100/ws/sessions/9516839b-b91a-422c-bac1-48051c2afb7c"
+  ],
+  "offlineReconnect": {
+    "holdDuringOffline": 201,
+    "uiCorrectAfterOnlineMs": 118
+  },
+  "overflow_375": false,
+  "overflow_768": false,
+  "overflow_1440": false,
+  "wsCountAtEnd": 3
+}

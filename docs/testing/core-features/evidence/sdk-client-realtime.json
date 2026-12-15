@@ -1,0 +1,63 @@
+{
+  "realtimeUrlDerived": "ws://localhost:8100",
+  "connected": {
+    "web": true,
+    "mobile": true,
+    "other": true
+  },
+  "steps": [
+    {
+      "step": "A holds -> both see HELD",
+      "ms": {
+        "web": 169,
+        "mobile": 169
+      }
+    },
+    {
+      "step": "A releases -> both see AVAILABLE",
+      "ms": {
+        "mobile": 181,
+        "web": 187
+      }
+    },
+    {
+      "step": "B holds -> both see HELD",
+      "ms": {
+        "web": 171,
+        "mobile": 171
+      }
+    },
+    {
+      "step": "A tries the seat B holds",
+      "status": 409
+    },
+    {
+      "step": "mobile reconnects after missed event -> initial GET shows HELD",
+      "status": "HELD"
+    }
+  ],
+  "fetchStats": {
+    "web": {
+      "s200": 6,
+      "s304": 0
+    },
+    "mobile": {
+      "s200": 5,
+      "s304": 0
+    },
+    "other": {
+      "s200": 1,
+      "s304": 0
+    }
+  },
+  "otherSessionUpdatesAfterStart": 0,
+  "versionsSeenByWeb": [
+    1103,
+    1104,
+    1105,
+    1106,
+    1107,
+    1109
+  ],
+  "versionsMonotonic": true
+}

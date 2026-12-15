@@ -1,0 +1,74 @@
+{
+  "375_empty": {
+    "barHeight": 191,
+    "viewportHeight": 812,
+    "barPct": 24,
+    "promoVisible": false,
+    "promoInputWidth": 0,
+    "ctaVisible": true,
+    "overflowX": false
+  },
+  "375_picked": {
+    "barHeight": 247,
+    "viewportHeight": 812,
+    "barPct": 30,
+    "promoVisible": true,
+    "promoInputWidth": 210,
+    "ctaVisible": true,
+    "overflowX": false
+  },
+  "390_empty": {
+    "barHeight": 191,
+    "viewportHeight": 844,
+    "barPct": 23,
+    "promoVisible": false,
+    "promoInputWidth": 0,
+    "ctaVisible": true,
+    "overflowX": false
+  },
+  "390_picked": {
+    "barHeight": 247,
+    "viewportHeight": 844,
+    "barPct": 29,
+    "promoVisible": true,
+    "promoInputWidth": 225,
+    "ctaVisible": true,
+    "overflowX": false
+  },
+  "768_empty": {
+    "barHeight": 243,
+    "viewportHeight": 1024,
+    "barPct": 24,
+    "promoVisible": true,
+    "promoInputWidth": 579,
+    "ctaVisible": true,
+    "overflowX": false
+  },
+  "768_picked": {
+    "barHeight": 243,
+    "viewportHeight": 1024,
+    "barPct": 24,
+    "promoVisible": true,
+    "promoInputWidth": 579,
+    "ctaVisible": true,
+    "overflowX": false
+  },
+  "1440_empty": {
+    "barHeight": 477,
+    "viewportHeight": 900,
+    "barPct": 53,
+    "promoVisible": true,
+    "promoInputWidth": 199,
+    "ctaVisible": true,
+    "overflowX": false
+  },
+  "1440_picked": {
+    "barHeight": 520,
+    "viewportHeight": 900,
+    "barPct": 58,
+    "promoVisible": true,
+    "promoInputWidth": 199,
+    "ctaVisible": true,
+    "overflowX": false
+  }
+}
