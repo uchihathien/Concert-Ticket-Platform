@@ -172,7 +172,7 @@ class ProductionHardeningTest {
     // ---- payOS: khoá ký webhook ---------------------------------------------------------------
 
     /** Khoá payOS thật có dạng 64 ký tự hex; dùng một chuỗi cùng hình dạng làm mốc "đúng". */
-    private static final String REAL_LOOKING_KEY = "0123456789abcdef".repeat(4);
+    private static final String REAL_LOOKING_KEY = "0123456789abcdef".repeat(4); // gitleaks:allow — chuỗi giả
 
     /** payment-service: có khối payOS, đủ khoá thật, sandbox tắt. */
     private static MockEnvironment safePayment() {
@@ -246,7 +246,7 @@ class ProductionHardeningTest {
     @DisplayName("checksum-key quá ngắn: chặn, và nói rõ độ dài")
     void checksum_qua_ngan() {
         MockEnvironment env = safePayment();
-        env.setProperty("nexaticket.payment.payos.checksum-key", "abc123def456");
+        env.setProperty("nexaticket.payment.payos.checksum-key", "abc123def456"); // gitleaks:allow — chuỗi giả
 
         assertThat(ProductionHardening.inspect(env))
                 .singleElement()
@@ -297,7 +297,7 @@ class ProductionHardeningTest {
     @Test
     @DisplayName("thông báo lỗi KHÔNG bao giờ chứa giá trị khoá — log khởi động đi vào hệ thống thu log")
     void thong_bao_khong_lo_khoa() {
-        String secret = "mat-khau-bi-mat-thay-doi-12345";
+        String secret = "mat-khau-bi-mat-thay-doi-12345"; // gitleaks:allow — chuỗi giả
         MockEnvironment env = safePayment();
         env.setProperty("nexaticket.payment.payos.checksum-key", secret.substring(0, 20));
         env.setProperty("nexaticket.payment.payos.api-key", "changeme-" + secret);
