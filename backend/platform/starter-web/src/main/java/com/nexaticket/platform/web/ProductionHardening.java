@@ -4,6 +4,7 @@ package com.nexaticket.platform.web;
 import java.util.ArrayList;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -73,6 +74,41 @@ public class ProductionHardening implements EnvironmentPostProcessor, Ordered {
 
     private static final String DEV_SUPER_ADMIN = "superadmin@nexaticket.local";
 
+    private static final String PAYOS_CHECKSUM_KEY = "nexaticket.payment.payos.checksum-key";
+
+    /**
+     * Sàn độ dài của khoá ký webhook. Khoá thật payOS cấp dài 64 ký tự; 32 đủ rộng để không chặn
+     * nhầm một khoá thật mà vẫn chặn mọi chuỗi gõ tay.
+     */
+    private static final int MIN_PAYOS_CHECKSUM_LENGTH = 32;
+
+    /** Giá trị giữ chỗ khớp NGUYÊN CHUỖI (đã hạ chữ thường). */
+    private static final Set<String> PLACEHOLDERS = Set.of(
+            "chua-co",
+            "chua co",
+            "chuaco",
+            "chưa có",
+            "changeme",
+            "change-me",
+            "change_me",
+            "todo",
+            "tbd",
+            "none",
+            "null",
+            "n/a",
+            "na",
+            "test",
+            "dummy",
+            "placeholder",
+            "secret",
+            "password",
+            "...",
+            "<...>");
+
+    /** Mảnh chữ chỉ có trong giá trị giữ chỗ — khớp BẤT KỲ ĐÂU trong chuỗi (đã hạ chữ thường). */
+    private static final List<String> PLACEHOLDER_FRAGMENTS =
+            List.of("chua-co", "chua co", "chưa có", "changeme", "change-me", "placeholder", "doi-gia-tri");
+
     /**
      * Chạy ở {@code EnvironmentPostProcessor}, KHÔNG phải ở một bean.
      *
@@ -138,7 +174,86 @@ public class ProductionHardening implements EnvironmentPostProcessor, Ordered {
             }
         }
 
+        inspectPayment(environment, problems);
+
         return problems;
+    }
+
+    /**
+     * Khoá payOS: thứ duy nhất giữa một webhook giả và một vé miễn phí.
+     *
+     * <p>Chỉ kiểm khi service <b>có khai</b> khối cấu hình payOS — tức payment-service. Lớp này được
+     * mọi service nạp qua starter-web, và một service không có khoá đó (ordering, ticketing…) không
+     * được bị chặn vì thiếu thứ nó không dùng. {@code containsProperty} phân biệt đúng hai trường
+     * hợp: khoá có trong {@code application.yml} với giá trị rỗng (cần chặn) khác với khoá không tồn
+     * tại (bỏ qua).
+     *
+     * <p>Vì sao trống thôi chưa đủ. Trước đây {@code deploy-all.sh} còn gợi ý người triển khai gõ
+     * {@code chua-co} khi chưa có khoá. Giá trị đó <b>không trống</b>, nên một phép kiểm "có giá trị
+     * hay không" cho qua, và khoá ký webhook trở thành một chuỗi mà ai đọc được mã nguồn cũng biết.
+     * Với một khoá ký, "có giá trị" không phải điều kiện đủ; nó phải trông như một khoá thật.
+     *
+     * <p>Thông báo chỉ nêu tên khoá và lý do, <b>không bao giờ in giá trị</b>: log khởi động đi vào
+     * hệ thống thu log, và một khoá bí mật nằm trong đó thì không còn là bí mật.
+     */
+    private static void inspectPayment(Environment environment, List<String> problems) {
+        if (!environment.containsProperty(PAYOS_CHECKSUM_KEY)) {
+            return;
+        }
+
+        if (Boolean.parseBoolean(environment.getProperty("nexaticket.payment.sandbox", "false"))) {
+            problems.add("nexaticket.payment.sandbox đang bật: ai gọi được payment-service đều đánh dấu được "
+                    + "một đơn là ĐÃ TRẢ TIỀN, và ticketing sẽ phát vé thật ngay sau đó");
+        }
+
+        String checksum = environment.getProperty(PAYOS_CHECKSUM_KEY);
+        String why = weakSecretReason(checksum);
+        if (why == null && checksum.strip().length() < MIN_PAYOS_CHECKSUM_LENGTH) {
+            why = "quá ngắn (" + checksum.strip().length() + " ký tự, tối thiểu " + MIN_PAYOS_CHECKSUM_LENGTH
+                    + "; khoá thật của payOS dài 64)";
+        }
+        if (why != null) {
+            problems.add(PAYOS_CHECKSUM_KEY + " " + why
+                    + ": đây là khoá ký webhook, khoá yếu nghĩa là ai cũng tự ký được một webhook \"đã trả tiền\"");
+        }
+
+        for (String key : List.of("nexaticket.payment.payos.client-id", "nexaticket.payment.payos.api-key")) {
+            String reason = weakSecretReason(environment.getProperty(key));
+            if (reason != null) {
+                problems.add(key + " " + reason + ": payment-service không gọi được payOS để mở link thanh toán");
+            }
+        }
+    }
+
+    /**
+     * Lý do một giá trị bí mật không dùng được, hoặc {@code null} nếu nó trông như giá trị thật.
+     *
+     * <p>Trả lý do dưới dạng chuỗi chứ không phải boolean để thông báo lỗi nói được <i>vì sao</i> mà
+     * không phải in giá trị ra. Để mức package cho test cùng gói kiểm từng ca trực tiếp, không phải
+     * dựng cả môi trường. Danh sách cấm giữ đồng bộ với {@code payos_problem} trong
+     * {@code deploy-all.sh}.
+     */
+    static String weakSecretReason(String value) {
+        if (value == null || value.isBlank()) {
+            return "đang trống";
+        }
+        String trimmed = value.strip();
+        if (!trimmed.equals(value) || trimmed.chars().anyMatch(Character::isWhitespace)) {
+            return "chứa khoảng trắng hoặc xuống dòng (dán thừa?)";
+        }
+        String lower = trimmed.toLowerCase(Locale.ROOT);
+        if (PLACEHOLDERS.contains(lower)
+                || DEV_SECRETS.contains(lower)
+                || (lower.startsWith("<") && lower.endsWith(">"))
+                || lower.startsWith("xxx")
+                || lower.startsWith("your-")
+                || lower.startsWith("your_")
+                || lower.startsWith("dev-secret")
+                || PLACEHOLDER_FRAGMENTS.stream().anyMatch(lower::contains)
+                || lower.chars().distinct().count() == 1) {
+            return "là giá trị giữ chỗ, không phải khoá thật";
+        }
+        return null;
     }
 
     /**
