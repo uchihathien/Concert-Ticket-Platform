@@ -6,6 +6,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 
 import com.nexaticket.notification.domain.port.EmailSender;
@@ -49,6 +50,26 @@ class NotificationAdaptersTest {
             assertThat(message.getTo()).containsExactly("khach@example.com");
             assertThat(message.getSubject()).isEqualTo("Đơn NX-1");
             assertThat(message.getText()).isEqualTo("Nội dung");
+        }
+
+        @Test
+        @DisplayName("có danh sách miền: chỉ gửi tới miền trong danh sách, miền khác bỏ qua không lỗi")
+        void loc_mien() {
+            SmtpEmailSender loc = new SmtpEmailSender(mailSender, "no-reply@nexaticket.vn", " Gmail.com , ");
+
+            loc.send("khanhhan.nguyen@example.com", "s", "b");
+            loc.send("khong-co-a-cong", "s", "b");
+            verify(mailSender, never()).send(any(SimpleMailMessage.class));
+
+            loc.send("ban.that@GMAIL.com", "s", "b");
+            verify(mailSender).send(any(SimpleMailMessage.class));
+        }
+
+        @Test
+        @DisplayName("danh sách miền trống: gửi mọi nơi như cũ")
+        void khong_loc() {
+            new SmtpEmailSender(mailSender, "no-reply@nexaticket.vn", "").send("a@example.com", "s", "b");
+            verify(mailSender).send(any(SimpleMailMessage.class));
         }
 
         @Test

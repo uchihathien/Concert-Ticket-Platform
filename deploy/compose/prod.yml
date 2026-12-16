@@ -245,6 +245,8 @@ services:
       SMTP_HOST: ${SMTP_HOST:?can SMTP_HOST}
       SMTP_PORT: ${SMTP_PORT:-587}
       MAIL_FROM: ${SMTP_FROM:?can SMTP_FROM}
+      # Chỉ gửi thư tới các miền này; tài khoản giả lập @example.com không bao giờ nhận thư.
+      MAIL_ALLOWED_DOMAINS: ${MAIL_ALLOWED_DOMAINS:-gmail.com}
       WEB_BASE_URL: ${WEB_CUSTOMER_URL:?}
 
   analytics-service:
