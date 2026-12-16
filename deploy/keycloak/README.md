@@ -179,4 +179,6 @@ Một theme cho cả hệ thống: tông Framer đen/trắng, font Inter, nút v
   chưa tồn tại thì bỏ qua và cảnh báo). `mobile-staff` không có trong file realm nào — chỉ script này
   gán được theme cho nó.
 - **Cache**: compose dev tắt cache theme (`--spi-theme-*`), sửa CSS/FTL rồi tải lại trang là thấy.
-  Prod giữ cache — sửa theme thì restart container.
+  Prod chép theme vào image (`deploy/keycloak/Dockerfile`): sửa theme rồi deploy là Dokploy build lại
+  image và tạo lại container, không phải restart tay. Không bind-mount `themes/` ở prod — Dokploy clone
+  lại repo mỗi lần deploy, mount trỏ vào thư mục đã xoá và trang đăng nhập rơi về giao diện mặc định.

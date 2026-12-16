@@ -385,7 +385,9 @@ services:
       rabbitmq: {condition: service_healthy}
 
   keycloak:
-    image: quay.io/keycloak/keycloak:26.0
+    # Theme được chép vào image (deploy/keycloak/Dockerfile), không bind-mount: Dokploy clone lại repo
+    # mỗi lần deploy làm bind mount trỏ vào thư mục đã xoá và trang đăng nhập mất theme.
+    build: {context: ../.., dockerfile: deploy/keycloak/Dockerfile}
     restart: unless-stopped
     networks: [default, dokploy-network]
     command: ["start", "--import-realm"]
@@ -416,7 +418,6 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:?}
     volumes:
       - ../keycloak/nexaticket-realm.prod.json:/opt/keycloak/data/import/realm.json:ro
-      - ../keycloak/themes:/opt/keycloak/themes:ro
     depends_on:
       postgres: {condition: service_healthy}
     healthcheck:
