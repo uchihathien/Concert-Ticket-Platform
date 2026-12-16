@@ -244,9 +244,12 @@ f.addEventListener('submit',async e=>{e.preventDefault();$('loi').textContent=''
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(description="Công cụ dự báo bán vé cho ban tổ chức.")
     parser.add_argument("--cong", type=int, default=8765)
+    # Mặc định chỉ nghe trong máy. Trong container (deploy/compose/dokploy.yml) đặt 0.0.0.0: dịch vụ
+    # không có đăng nhập nên chỉ được nối vào mạng nội bộ, không gắn domain/Traefik.
+    parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--thu-muc", type=Path, default=MODEL_DIR)
     args = parser.parse_args(argv)
-    server = ThreadingHTTPServer(("127.0.0.1", args.cong), tao_handler(MoHinh(args.thu_muc)))
+    server = ThreadingHTTPServer((args.host, args.cong), tao_handler(MoHinh(args.thu_muc)))
     print(f"Công cụ dự báo đang chạy: http://localhost:{args.cong}  (Ctrl+C để dừng)")
     try:
         server.serve_forever()

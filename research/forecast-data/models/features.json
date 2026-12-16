@@ -1,0 +1,49 @@
+{
+  "dac_trung": [
+    "gia_min",
+    "gia_max",
+    "ty_le_gia_max_min",
+    "so_hang_ve",
+    "so_suat_su_kien",
+    "so_ngay_mo_ban_den_dien",
+    "thu_trong_tuan",
+    "gio_dien",
+    "the_loai",
+    "thanh_pho_nhom"
+  ],
+  "dac_trung_phan_loai": [
+    "the_loai",
+    "thanh_pho_nhom"
+  ],
+  "dac_trung_bo_qua": {
+    "suc_chua": "chỉ 0% dòng train có giá trị (cần ≥ 30%)",
+    "ty_le_het_7_ngay": "chỉ 0% dòng train có giá trị (cần ≥ 30%)"
+  },
+  "nhan": "tổng giá hạng HET_VE / tổng giá mọi hạng, ở lần chụp đầu tiên sau ngày diễn (nhóm CO)",
+  "alpha": [
+    0.1,
+    0.5,
+    0.9
+  ],
+  "tham_so": {
+    "objective": "quantile",
+    "learning_rate": 0.05,
+    "num_leaves": 7,
+    "max_depth": 3,
+    "min_data_in_leaf": 5,
+    "min_data_in_bin": 3,
+    "min_data_per_group": 5,
+    "cat_smooth": 5,
+    "feature_pre_filter": false,
+    "deterministic": true,
+    "num_threads": 1,
+    "seed": 42,
+    "verbose": -1,
+    "so_vong": 200
+  },
+  "ngay_cat": "2026-09-26",
+  "so_dong": {
+    "train": 512,
+    "test": 137
+  }
+}

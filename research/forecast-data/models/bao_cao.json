@@ -1,0 +1,89 @@
+{
+  "dac_trung_phan_loai": [
+    "the_loai",
+    "thanh_pho_nhom"
+  ],
+  "dac_trung_bo_qua": {
+    "suc_chua": "chỉ 0% dòng train có giá trị (cần ≥ 30%)",
+    "ty_le_het_7_ngay": "chỉ 0% dòng train có giá trị (cần ≥ 30%)"
+  },
+  "nhan": "tổng giá hạng HET_VE / tổng giá mọi hạng, ở lần chụp đầu tiên sau ngày diễn (nhóm CO)",
+  "alpha": [
+    0.1,
+    0.5,
+    0.9
+  ],
+  "tham_so": {
+    "objective": "quantile",
+    "learning_rate": 0.05,
+    "num_leaves": 7,
+    "max_depth": 3,
+    "min_data_in_leaf": 5,
+    "min_data_in_bin": 3,
+    "min_data_per_group": 5,
+    "cat_smooth": 5,
+    "feature_pre_filter": false,
+    "deterministic": true,
+    "num_threads": 1,
+    "seed": 42,
+    "verbose": -1,
+    "so_vong": 200
+  },
+  "ngay_cat": "2026-09-26",
+  "so_dong": {
+    "train": 512,
+    "test": 137
+  },
+  "chi_so": {
+    "lightgbm": {
+      "pinball_q10": 0.031573021754034016,
+      "pinball_q50": 0.11660249218142835,
+      "pinball_q90": 0.07023584139802223,
+      "mae_q50": 0.2332049843628567,
+      "ty_le_trong_q10_q90": 0.927007299270073,
+      "do_rong_tb_q10_q90": 0.9731008475937534
+    },
+    "moc_theo_the_loai": {
+      "pinball_q10": 0.030156424718877525,
+      "pinball_q50": 0.13816148702377873,
+      "pinball_q90": 0.07023584139802223,
+      "mae_q50": 0.27632297404755746,
+      "ty_le_trong_q10_q90": 0.9781021897810219,
+      "do_rong_tb_q10_q90": 0.9985735777567281
+    }
+  },
+  "vi_du_hoa_von": [
+    {
+      "ma_su_kien": "TB245",
+      "ten_su_kien": "ROADTRIP TO CINÉ #19: WUKONG | SATURDAY 26.09",
+      "q10": 0.0,
+      "q50": 0.0,
+      "q90": 1.0,
+      "nhan_that": 0.0,
+      "p_hoa_von_60": 0.26,
+      "p_hoa_von_40": 0.33999999999999997
+    },
+    {
+      "ma_su_kien": "TB198",
+      "ten_su_kien": "Nhà Hát Kịch IDECAF: Lệ Chi Viên (Bí Mật Vườn Lệ Chi)",
+      "q10": 0.0,
+      "q50": 0.0,
+      "q90": 1.0,
+      "nhan_that": 0.0,
+      "p_hoa_von_60": 0.26,
+      "p_hoa_von_40": 0.33999999999999997
+    },
+    {
+      "ma_su_kien": "TB214",
+      "ten_su_kien": "Tinh Hà \"Say Hi\" Concert - Đêm 4",
+      "q10": 0.14141180944983284,
+      "q50": 0.8042536384013498,
+      "q90": 1.0,
+      "nhan_that": 1.0,
+      "p_hoa_von_60": 0.6232593535772709,
+      "p_hoa_von_40": 0.7439517970921046
+    }
+  ],
+  "mo_lai_giong_nhau": true,
+  "lech_toi_da": 0.0
+}
