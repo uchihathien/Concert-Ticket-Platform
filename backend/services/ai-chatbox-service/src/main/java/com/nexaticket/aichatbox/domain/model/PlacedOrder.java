@@ -11,7 +11,7 @@ import java.util.UUID;
  * chuỗi VietQR hay mã tham chiếu ngân hàng — chúng dài, không đọc được trong khung chat, và một mô
  * hình chép lại sai một ký tự là tiền đi lạc.
  *
- * @param paymentExpiresAt hạn thanh toán do ordering quyết (mặc định 15 phút kể từ lúc đặt)
+ * @param paymentExpiresAt hạn thanh toán do ordering quyết (mặc định 10 phút kể từ lúc đặt)
  */
 public record PlacedOrder(
         UUID orderId,

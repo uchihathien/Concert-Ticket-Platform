@@ -26,7 +26,7 @@ import org.springframework.stereotype.Service;
  *
  * <p>Agent không có đường tắt nào. Nó gọi đúng hai endpoint mà nút "Đặt vé" trên web gọi, bằng
  * token của chính khách, nên <b>mọi chốt chặn vẫn nguyên</b>: hạn mức mua của một người, số chỗ
- * còn trống, suất đã đóng bán, chỗ giữ 10 phút tự nhả, hạn thanh toán 15 phút của đơn. Những con
+ * còn trống, suất đã đóng bán, chỗ giữ 10 phút tự nhả, hạn thanh toán 10 phút của đơn. Những con
  * số ấy không khai lại ở đây — chúng được đọc từ phản hồi của hai service và nói lại cho khách.
  *
  * <h2>Bước hai nói "không" thì nhả bước một — "không biết" thì KHÔNG</h2>
