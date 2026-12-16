@@ -297,11 +297,12 @@ public class JdbcCatalogQueries implements CatalogQueries {
                  AND (CAST(? AS text) IS NULL
                       OR regexp_replace({TITLE_FOLD}, '\\s+', ' ', 'g')
                          LIKE '%' || CAST(? AS text) || '%')
-                 AND (CAST(? AS text) IS NULL OR v.city    = CAST(? AS text))
+                 AND (CAST(? AS text) IS NULL OR {CITY_KEY} = CAST(? AS text))
                  AND (CAST(? AS text) IS NULL OR e.category = CAST(? AS text))
             )
             """
-                    .replace("{TITLE_FOLD}", VietnameseFold.sqlFold("e.title"));
+                    .replace("{TITLE_FOLD}", VietnameseFold.sqlFold("e.title"))
+                    .replace("{CITY_KEY}", CityKey.sql("v.city"));
 
     /**
      * Lọc theo suất kế tiếp và giá thấp nhất.
@@ -342,8 +343,9 @@ public class JdbcCatalogQueries implements CatalogQueries {
             // Bỏ dấu câu tìm cùng một cách với tiêu đề trong SQL: "trinh" khớp "Trịnh".
             VietnameseFold.fold(filter.query()),
             VietnameseFold.fold(filter.query()),
-            blankToNull(filter.city()),
-            blankToNull(filter.city()),
+            // So theo khoá chứ không theo chữ: "TP. Hồ Chí Minh" và "Hồ Chí Minh" là một.
+            CityKey.of(filter.city()),
+            CityKey.of(filter.city()),
             blankToNull(filter.category()),
             blankToNull(filter.category()),
             from,
@@ -438,14 +440,21 @@ public class JdbcCatalogQueries implements CatalogQueries {
 
     @Override
     public List<String> citiesWithPublishedEvents() {
+        // Mỗi thành phố một mục dù có nhiều cách viết; hiện cách viết ngắn nhất ("Hồ Chí Minh"
+        // chứ không phải "TP. Hồ Chí Minh"). Lọc theo tên nào trong nhóm cũng ra cùng kết quả.
         return jdbc.queryForList(
                 """
-                SELECT DISTINCT v.city
-                  FROM events e
-                  JOIN venues v ON v.id = e.venue_id
-                 WHERE e.status = 'PUBLISHED'
-                 ORDER BY v.city
-                """,
+                SELECT name FROM (
+                  SELECT (array_agg(btrim(v.city) ORDER BY length(btrim(v.city)), btrim(v.city)))[1] AS name
+                    FROM events e
+                    JOIN venues v ON v.id = e.venue_id
+                   WHERE e.status = 'PUBLISHED'
+                     AND btrim(coalesce(v.city, '')) <> ''
+                   GROUP BY {CITY_KEY}
+                ) c
+                 ORDER BY name
+                """
+                        .replace("{CITY_KEY}", CityKey.sql("v.city")),
                 String.class);
     }
 
