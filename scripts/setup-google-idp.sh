@@ -15,6 +15,8 @@ REALM="${KEYCLOAK_REALM:-nexaticket}"
 ADMIN_USER="${KEYCLOAK_ADMIN_USER:-admin}"
 ADMIN_PASS="${KEYCLOAK_ADMIN_PASSWORD:-admin}"
 ALIAS="google"
+# macOS chỉ có python3; nhiều bản Linux chỉ có python.
+PY="$(command -v python3 || command -v python)"
 
 : "${GOOGLE_CLIENT_ID:?Thiếu GOOGLE_CLIENT_ID — lấy ở Google Cloud Console > APIs & Services > Credentials}"
 : "${GOOGLE_CLIENT_SECRET:?Thiếu GOOGLE_CLIENT_SECRET}"
@@ -23,7 +25,7 @@ echo "==> Lấy token admin từ $KC"
 TOKEN="$(curl -fsS -X POST "$KC/realms/master/protocol/openid-connect/token" \
   -d grant_type=password -d client_id=admin-cli \
   -d "username=$ADMIN_USER" --data-urlencode "password=$ADMIN_PASS" \
-  | python -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
+  | "$PY" -c 'import json,sys; print(json.load(sys.stdin)["access_token"])')"
 
 api() { curl -sS -o /dev/null -w '%{http_code}' -H "authorization: Bearer $TOKEN" -H 'content-type: application/json' "$@"; }
 
@@ -35,7 +37,7 @@ BASE="$KC/admin/realms/$REALM/identity-provider/instances"
 # syncMode=IMPORT (không phải FORCE): tên và email chép sang lúc đăng nhập lần đầu, sau đó
 # NexaTicket là chủ dữ liệu đó. FORCE sẽ ghi đè mỗi lần đăng nhập, xoá mất tên người dùng tự sửa.
 PAYLOAD="$(GOOGLE_CLIENT_ID="$GOOGLE_CLIENT_ID" GOOGLE_CLIENT_SECRET="$GOOGLE_CLIENT_SECRET" \
-  ALIAS="$ALIAS" python - <<'PY'
+  ALIAS="$ALIAS" "$PY" - <<'PY'
 import json, os
 print(json.dumps({
     "alias": os.environ["ALIAS"],
