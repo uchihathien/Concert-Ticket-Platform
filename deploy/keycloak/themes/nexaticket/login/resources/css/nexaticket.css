@@ -796,12 +796,52 @@ html.nt-html,
   text-align: center;
 }
 
+.nt-body .kc-social-links {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+/* Nút theo mẫu "Sign in with Google" bản tối: nền #131314, viền #8e918f, chữ #e3e3e3. */
 .nt-body .kc-social-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
   min-height: 52px;
+  padding: 0 20px;
   color: #e3e3e3;
+  font-weight: 600;
+  text-decoration: none;
   background: #131314;
   border: 1px solid #8e918f;
   border-radius: var(--nt-radius-button, var(--nt-radius));
+}
+
+/* PatternFly vẽ thêm một viền vuông cho `pf-m-control` bằng ::after — chồng lên viền bo tròn ở trên. */
+.nt-body .kc-social-item::after {
+  display: none;
+}
+
+.nt-body .kc-social-item:hover,
+.nt-body .kc-social-item:focus-visible {
+  color: #ffffff;
+  text-decoration: none;
+  background: #1f1f20;
+}
+
+.nt-body .kc-social-item .kc-social-provider-logo {
+  position: static;
+  width: auto;
+  margin: 0 10px 0 0;
+  font-size: 18px;
+  color: inherit;
+}
+
+.nt-body .kc-social-item .kc-social-provider-name {
+  margin: 0;
+  line-height: 1;
 }
 
 @media (prefers-reduced-motion: reduce) {

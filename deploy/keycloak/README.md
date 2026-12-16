@@ -111,9 +111,14 @@ Một người có sẵn tài khoản mật khẩu rồi mới đăng nhập Goo
 `first broker login` sẽ hỏi để **liên kết** hai đường vào cùng một tài khoản thay vì tạo tài
 khoản mới. Đó là hành vi mong muốn — `sub` giữ nguyên nên backend không thấy gì thay đổi.
 
-Nút ở frontend tắt mặc định, bật bằng `AUTH_GOOGLE_ENABLED=true` trong `.env.local` của
-`web-customer`. Hiện nút khi chưa khai provider thì người dùng bấm vào và nhận trang lỗi của
-Keycloak — tệ hơn hẳn so với không thấy nút.
+Web và app không có nút Google riêng (đã gỡ ở frontend PR #24). Nút "Google" hiện ngay trên
+trang đăng nhập của Keycloak — theme `nexaticket` có sẵn kiểu dáng cho nó — nên web, app mobile
+(mở Keycloak bằng trình duyệt hệ thống qua `AuthSession`, Google cho phép) và các web quản lý đều
+có Google ngay khi realm khai provider, không phải build lại gì. Realm chưa khai thì nút không hiện.
+
+Trên production, redirect URI khai ở Google là
+`https://nexa-auth.dainn.online/realms/nexaticket/broker/google/endpoint`. Admin API của Keycloak
+không mở ra ngoài, nên khai provider bằng `kcadm.sh` ngay trong container Keycloak thay vì script này.
 
 ## Đăng xuất: `post.logout.redirect.uris` và vì sao logout của Auth.js là chưa đủ
 
