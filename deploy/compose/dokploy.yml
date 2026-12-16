@@ -286,6 +286,26 @@ services:
       traefik.http.services.nexa-api.loadbalancer.server.port: "8080"
 
   # --- Hạ tầng ---------------------------------------------------------------
+  # Dự báo bán hết vé (research/forecast-data/du_bao_api.py). Không có đăng nhập nên KHÔNG gắn
+  # Traefik/domain: chỉ web-admin (compose frontend) gọi tới qua mạng dokploy-network, sau khi đã
+  # kiểm phiên đăng nhập ở route /api/du-bao.
+  forecast:
+    restart: unless-stopped
+    build: {context: ../../research/forecast-data}
+    mem_limit: 256m
+    networks:
+      default: {}
+      dokploy-network:
+        aliases: [nexa-forecast]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/api/thong-tin', timeout=3)"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+    logging:
+      driver: json-file
+      options: {max-size: "10m", max-file: "3"}
+
   postgres:
     image: pgvector/pgvector:pg16
     restart: unless-stopped
