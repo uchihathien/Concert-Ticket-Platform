@@ -175,7 +175,7 @@ nexaticket:
       # Nạp những đoạn tri thức nền còn THIẾU (theo tiêu đề) — xem KnowledgeSeeder.
       #
       # Bật mặc định ở MỌI môi trường, kể cả production, và tên khoá cố ý không phải `demo-data`:
-      # nội dung ấy mô tả hành vi thật của hệ thống (giữ chỗ 10 phút, hạn thanh toán 15 phút, nhận
+      # nội dung ấy mô tả hành vi thật của hệ thống (giữ chỗ 10 phút, hạn thanh toán 10 phút, nhận
       # vé ở ví vé), không phải dữ liệu giả. Kho rỗng ở production nghĩa là trợ lý chỉ tra được đơn
       # hàng và trả lời "mình chưa tra được" cho mọi câu hỏi chính sách.
       #

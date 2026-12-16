@@ -18,7 +18,7 @@ import java.util.List;
  * <ul>
  *   <li>giữ chỗ 10 phút — {@code hold_ttl_seconds DEFAULT 600} trong V0100 của inventory, và
  *       {@code CHECK (hold_ttl_seconds BETWEEN 60 AND 3600)} là dải ban tổ chức đặt được;
- *   <li>hạn thanh toán 15 phút — {@code nexaticket.ordering.payment-window: 15m};
+ *   <li>hạn thanh toán 10 phút — {@code nexaticket.ordering.payment-window: ${ORDERING_PAYMENT_WINDOW:10m}};
  *   <li>hotline 1900 1234 (8:00–22:00) — khớp với {@code SupportAgentPrompts.SYSTEM}, nếu không
  *       thì trợ lý đọc hai số khác nhau tuỳ câu hỏi rơi vào nhánh nào.
  * </ul>
@@ -54,7 +54,7 @@ final class StarterKnowledge {
                 new Chunk(
                         "Hạn thanh toán sau khi đặt đơn",
                         """
-                        Bạn có 15 phút để chuyển khoản kể từ khi đơn hàng được tạo. Quá hạn thì đơn tự huỷ và \
+                        Bạn có 10 phút để chuyển khoản kể từ khi đơn hàng được tạo. Quá hạn thì đơn tự huỷ và \
                         chỗ được trả lại cho người khác. Nếu bạn đã chuyển khoản ngay trước lúc hết hạn, hệ \
                         thống vẫn ghi nhận khi ngân hàng báo có — nhưng nếu đơn đã huỷ và chỗ đã có người khác \
                         giữ thì cần nhân viên hỗ trợ xử lý."""),

@@ -242,7 +242,7 @@ class KnowledgeSeederIT extends AiChatboxTestBase {
                 .reduce("", (a, b) -> a + "\n" + b);
 
         assertThat(all).contains("10 phút"); // inventory V0100: hold_ttl_seconds DEFAULT 600
-        assertThat(all).contains("15 phút"); // ordering: payment-window: 15m
+        assertThat(all).contains("Bạn có 10 phút để chuyển khoản"); // ordering: payment-window: 10m
         assertThat(all).contains("1900 1234"); // khớp SupportAgentPrompts.SYSTEM
     }
 
