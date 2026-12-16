@@ -57,6 +57,9 @@ nexaticket:
     base-url: ${IDENTITY_URL:http://localhost:8090}
   notification:
     from: ${MAIL_FROM:no-reply@nexaticket.vn}
+    # Chỉ gửi thư tới các miền này (phân tách bằng dấu phẩy, ví dụ `gmail.com`). Tài khoản giả lập
+    # dùng @example.com nên không bao giờ nhận thư. Bỏ trống = gửi mọi nơi (dev với Mailpit).
+    allowed-recipient-domains: ${MAIL_ALLOWED_DOMAINS:}
 
     # Sự kiện mang userId chứ không mang email — dữ liệu cá nhân không nằm rải trong hàng đợi.
     # Địa chỉ nhận thư tra ở đây, đúng lúc sắp gửi.
