@@ -166,7 +166,7 @@ Một theme cho cả hệ thống: tông Framer đen/trắng, font Inter, nút v
 
 - Kế thừa theme `keycloak` có sẵn, chỉ ghi đè `template.ftl` và CSS — không cần build, không phải
   code backend.
-- **Đổi màu**: sửa khối `:root` ở `themes/nexaticket/login/resources/css/nexaticket.css` (tên biến
+- **Đổi màu**: sửa khối `:root` ở `themes/nexaticket/login/resources/css/nexaticket-v2.css` (tên biến
   trùng token của web, giá trị chép từ `apps/web-customer/src/app/framer-theme.css`).
 - **Tiếng Việt**: Keycloak 26.0 không có bản dịch tiếng Việt; bản dịch nằm ở
   `themes/nexaticket/login/messages/messages_vi.properties`. Realm chỉ khai `supportedLocales: ["vi"]`
