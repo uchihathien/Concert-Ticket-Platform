@@ -3,6 +3,7 @@ package com.nexaticket.catalog.application.command;
 
 import com.nexaticket.catalog.application.CatalogAccess;
 import com.nexaticket.catalog.application.CatalogErrorCode;
+import com.nexaticket.catalog.application.InputRules;
 import com.nexaticket.catalog.application.SlugAllocator;
 import com.nexaticket.catalog.application.media.PosterUrlPolicy;
 import com.nexaticket.catalog.domain.model.ConcertTemplate;
@@ -86,6 +87,8 @@ public class CreateEventFromTemplateHandler {
             // là dựng một sự kiện không bán được gì, và lỗi đó chỉ lộ ra ở bước publish.
             throw new ApiException(CatalogErrorCode.TEMPLATE_WITHOUT_ZONE, "Khung chưa khai khu nào");
         }
+        // Trước mọi lần ghi, như kiểm giá bên dưới: cửa bán sai là lỗi của request.
+        InputRules.requireSalesWindow(command.salesOpenAt(), command.salesCloseAt(), command.startsAt());
 
         // Giá phải giải xong TRƯỚC khi ghi bất cứ thứ gì: thiếu giá là lỗi của request, và người
         // dùng cần thấy nó thay vì thấy một sự kiện dựng dở.

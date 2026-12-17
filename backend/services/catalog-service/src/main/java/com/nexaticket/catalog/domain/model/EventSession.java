@@ -62,12 +62,12 @@ public record EventSession(
     /**
      * Cửa bán có hợp lệ không.
      *
-     * <p>Không cấm cửa bán kéo dài quá giờ diễn: bán vé cho người đến muộn là chuyện bình thường ở
-     * nhiều loại sự kiện. Chỉ cấm cửa bán <b>mở</b> sau khi suất đã diễn xong, vì khi đó không còn
-     * gì để bán.
+     * <p>Cửa bán phải mở trước giờ diễn và đóng <b>trước hoặc đúng</b> giờ diễn. Trước đây cho phép
+     * kéo dài quá giờ diễn (bán cho người đến muộn), nhưng nghiệp vụ đã chốt: suất đang diễn không
+     * nhận đặt vé mới. Inventory chỉ biết {@code salesCloseAt}, nên luật phải nằm ở đây.
      */
     public boolean hasValidSalesWindow() {
-        return salesCloseAt.isAfter(salesOpenAt) && salesOpenAt.isBefore(startsAt);
+        return salesCloseAt.isAfter(salesOpenAt) && salesOpenAt.isBefore(startsAt) && !salesCloseAt.isAfter(startsAt);
     }
 
     public boolean sellsSomething() {
