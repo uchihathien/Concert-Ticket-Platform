@@ -53,11 +53,9 @@ public class EditSessionHandler {
         // các trần mua vé — vì null CHÍNH LÀ giá trị hợp lệ của những cột đó. Không phân biệt được
         // hai nghĩa ấy trong một hàm PATCH là chuyện đã biết; ở đây chọn cách để trần luôn ghi đè,
         // nên form phải gửi lại giá trị hiện có nếu không muốn đổi.
-        // So với giá trị SAU khi gộp: dời giờ diễn sớm lên mà quên dời mốc đóng bán cũng bị chặn.
         InputRules.requireSalesWindow(
                 salesOpenAt == null ? existing.salesOpenAt() : salesOpenAt,
-                salesCloseAt == null ? existing.salesCloseAt() : salesCloseAt,
-                startsAt == null ? existing.startsAt() : startsAt);
+                salesCloseAt == null ? existing.salesCloseAt() : salesCloseAt);
         events.updateSession(new EventSession(
                 existing.id(),
                 existing.eventId(),

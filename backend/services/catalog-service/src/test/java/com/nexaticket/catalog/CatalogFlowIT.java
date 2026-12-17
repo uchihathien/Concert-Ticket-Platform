@@ -206,62 +206,6 @@ class CatalogFlowIT extends CatalogTestBase {
     }
 
     @Test
-    @DisplayName("thẻ công khai mang khung bán: đang bán, chưa mở bán, đang diễn (kể cả mốc đóng bán cũ sau giờ diễn)")
-    void the_cong_khai_mang_khung_ban() throws Exception {
-        UUID venueId = createVenue("Nhà hát Khung Bán", "Hà Nội");
-        createZone(venueId, "A", "Khu A", 2, 5);
-        UUID eventId = createEvent(venueId, "Đêm nhạc khung bán", "dem-nhac-khung-ban");
-        JsonNode withSession = createSession(eventId);
-        UUID sessionId =
-                UUID.fromString(withSession.path("sessions").get(0).path("id").asText());
-        UUID zoneId = UUID.fromString(
-                withSession.path("venue").path("zones").get(0).path("id").asText());
-        createTicketType(eventId, sessionId, zoneId, "Hạng A", 300_000);
-        publish(eventId);
-
-        // 1. Đang bán: đóng bán đúng giờ diễn (createSession) → salesOpenUntil = giờ diễn.
-        JsonNode onSale = publicCard("dem-nhac-khung-ban");
-        Instant startsAt = Instant.parse(onSale.path("nextSessionAt").asText());
-        assertThat(Instant.parse(onSale.path("salesOpenUntil").asText())).isEqualTo(startsAt);
-        assertThat(onSale.path("nextSalesOpenAt").isNull()).isTrue();
-        assertThat(onSale.path("liveUntil").isNull()).isTrue();
-
-        // 2. Chưa mở bán.
-        jdbc.update(
-                "UPDATE event_sessions SET sales_open_at = now() + interval '5 days',"
-                        + " sales_close_at = starts_at - interval '1 hour' WHERE id = ?",
-                sessionId);
-        JsonNode notOpen = publicCard("dem-nhac-khung-ban");
-        assertThat(notOpen.path("salesOpenUntil").isNull()).isTrue();
-        assertThat(Instant.parse(notOpen.path("nextSalesOpenAt").asText()))
-                .isAfter(Instant.now().plus(Duration.ofDays(4)));
-
-        // 3. Đang diễn, với dữ liệu cũ khai mốc đóng bán SAU giờ diễn: không được tính là đang bán.
-        jdbc.update(
-                "UPDATE event_sessions SET starts_at = now() - interval '10 minutes', ends_at = now() + interval '2 hours',"
-                        + " sales_open_at = now() - interval '2 days', sales_close_at = now() + interval '1 hour'"
-                        + " WHERE id = ?",
-                sessionId);
-        JsonNode live = publicCard("dem-nhac-khung-ban");
-        assertThat(live.path("salesOpenUntil").isNull()).isTrue();
-        assertThat(live.path("nextSessionAt").isNull()).isTrue();
-        assertThat(Instant.parse(live.path("liveUntil").asText())).isAfter(Instant.now());
-    }
-
-    private JsonNode publicCard(String slug) throws Exception {
-        MvcResult result =
-                mockMvc.perform(get("/v1/events").param("size", "60")).andReturn();
-        assertThat(result.getResponse().getStatus()).isEqualTo(200);
-        for (JsonNode item :
-                json.readTree(result.getResponse().getContentAsString()).path("items")) {
-            if (slug.equals(item.path("slug").asText())) {
-                return item;
-            }
-        }
-        throw new AssertionError("Không thấy thẻ " + slug);
-    }
-
-    @Test
     @DisplayName("nhân viên check-in thấy suất đã từng publish nhưng không thấy bản nháp")
     void staff_chon_suat_checkin() throws Exception {
         UUID venueId = createVenue("Nhà hát Staff", "Đà Nẵng");

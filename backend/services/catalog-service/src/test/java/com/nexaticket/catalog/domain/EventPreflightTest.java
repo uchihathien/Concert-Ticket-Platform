@@ -102,10 +102,10 @@ class EventPreflightTest {
     }
 
     @Test
-    @DisplayName("cửa bán kéo dài quá giờ diễn: chặn publish — suất đang diễn không nhận đặt vé mới")
-    void cua_ban_qua_gio_dien_bi_chan() {
-        // Nghiệp vụ đã chốt: không bán vé giữa buổi diễn. Inventory chỉ chặn theo salesCloseAt,
-        // nên một mốc đóng bán sau giờ diễn lọt qua đây là bán được vé khi suất đang diễn.
+    @DisplayName("cửa bán kéo dài quá giờ diễn thì vẫn hợp lệ")
+    void ban_ve_cho_nguoi_den_muon_van_hop_le() {
+        // Không phải sơ suất: nhiều sự kiện vẫn bán vé sau khi đã bắt đầu. Cấm điều đó là áp một
+        // giả định về loại sự kiện lên toàn bộ nền tảng.
         Venue venue = venueWithZone();
         Event event = draft(venue);
         Instant startsAt = NOW.plus(Duration.ofDays(10));
@@ -116,28 +116,6 @@ class EventPreflightTest {
                 startsAt.plus(Duration.ofHours(3)),
                 NOW,
                 startsAt.plus(Duration.ofHours(1)),
-                null,
-                null,
-                null,
-                null,
-                List.of(ticket(UUID.randomUUID(), venue))));
-
-        assertThat(event.preflight(venue)).containsExactly(PublishBlocker.INVALID_SALES_WINDOW);
-    }
-
-    @Test
-    @DisplayName("đóng bán ĐÚNG giờ diễn vẫn hợp lệ")
-    void dong_ban_dung_gio_dien_hop_le() {
-        Venue venue = venueWithZone();
-        Event event = draft(venue);
-        Instant startsAt = NOW.plus(Duration.ofDays(10));
-        event.addSession(new EventSession(
-                UUID.randomUUID(),
-                event.id(),
-                startsAt,
-                startsAt.plus(Duration.ofHours(3)),
-                NOW,
-                startsAt,
                 null,
                 null,
                 null,

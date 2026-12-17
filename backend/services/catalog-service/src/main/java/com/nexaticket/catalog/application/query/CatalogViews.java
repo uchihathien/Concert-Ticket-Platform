@@ -23,21 +23,7 @@ public final class CatalogViews {
 
     private CatalogViews() {}
 
-    /**
-     * Một thẻ sự kiện trên trang danh sách công khai.
-     *
-     * <p>Ba trường khung bán cho phép giao diện hiện trạng thái (đang mở bán, sắp mở bán, đã đóng
-     * bán, đang diễn ra, đã kết thúc) mà không phải tải chi tiết từng sự kiện. Chúng là mốc thời
-     * gian chứ không phải một nhãn tính sẵn: thẻ được cache 2 phút, còn nhãn thì đổi đúng lúc qua
-     * mốc — client tự so với giờ hiện tại.
-     *
-     * @param salesOpenUntil có suất đang mở bán: mốc đóng bán hiệu lực (sớm hơn giữa
-     *     {@code salesCloseAt} và giờ diễn) muộn nhất trong các suất đó; {@code null} khi không có
-     *     suất nào đang bán
-     * @param nextSalesOpenAt mốc mở bán sớm nhất của các suất CHƯA mở bán; {@code null} khi không có
-     * @param liveUntil có suất đang diễn: giờ kết thúc muộn nhất của chúng (không khai giờ kết thúc
-     *     thì coi như 6 giờ, khớp cổng soát vé); {@code null} khi không có suất nào đang diễn
-     */
+    /** Một thẻ sự kiện trên trang danh sách công khai. */
     public record EventCard(
             String slug,
             String title,
@@ -48,39 +34,7 @@ public final class CatalogViews {
             String venueName,
             Instant nextSessionAt,
             Long fromPriceVnd,
-            int sessionCount,
-            Instant salesOpenUntil,
-            Instant nextSalesOpenAt,
-            Instant liveUntil) {
-
-        /** Thẻ không kèm khung bán — cho nơi chỉ cần thông tin hiển thị. */
-        public EventCard(
-                String slug,
-                String title,
-                String summary,
-                String category,
-                String posterUrl,
-                String city,
-                String venueName,
-                Instant nextSessionAt,
-                Long fromPriceVnd,
-                int sessionCount) {
-            this(
-                    slug,
-                    title,
-                    summary,
-                    category,
-                    posterUrl,
-                    city,
-                    venueName,
-                    nextSessionAt,
-                    fromPriceVnd,
-                    sessionCount,
-                    null,
-                    null,
-                    null);
-        }
-    }
+            int sessionCount) {}
 
     /** Trang chi tiết công khai. */
     public record EventDetail(
