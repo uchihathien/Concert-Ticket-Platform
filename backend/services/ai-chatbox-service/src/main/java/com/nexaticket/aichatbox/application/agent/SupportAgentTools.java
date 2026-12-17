@@ -91,9 +91,11 @@ public final class SupportAgentTools {
                     GET_EVENT_DETAILS,
                     """
                     Tra chi tiết MỘT sự kiện theo slug: địa chỉ đầy đủ của địa điểm, từng suất diễn kèm \
-                    sessionId, giá của từng hạng vé kèm zoneCode, hạn bán vé. Chỉ gọi sau khi đã có slug \
-                    từ findEvents — đừng tự dựng slug từ tên sự kiện. sessionId và zoneCode ở đây là \
-                    thứ proposeBooking cần.""",
+                    sessionId, giá của từng hạng vé kèm zoneCode, hạn bán vé, và với suất còn bán thì số \
+                    vé còn của từng hạng (availableNow, đọc thẳng từ kho vé lúc này — ghế đang có người \
+                    giữ không tính). Khách hỏi "còn vé không" thì trả lời theo availableNow, đừng đoán. \
+                    Chỉ gọi sau khi đã có slug từ findEvents — đừng tự dựng slug từ tên sự kiện. \
+                    sessionId và zoneCode ở đây là thứ proposeBooking cần.""",
                     List.of(ToolSpec.Param.requiredString(
                             "slug", "Mã slug lấy từ kết quả findEvents, ví dụ dem-nhac-trinh"))),
             new ToolSpec(

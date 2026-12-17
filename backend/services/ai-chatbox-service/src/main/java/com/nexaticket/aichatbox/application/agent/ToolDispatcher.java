@@ -22,6 +22,7 @@ import com.nexaticket.aichatbox.domain.port.CustomerProfilePort;
 import com.nexaticket.aichatbox.domain.port.OrderNotFoundException;
 import com.nexaticket.aichatbox.domain.port.OrderingClientPort;
 import com.nexaticket.aichatbox.domain.port.RemoteCallException;
+import com.nexaticket.aichatbox.domain.port.SeatAvailabilityPort;
 import com.nexaticket.aichatbox.domain.port.VectorStorePort;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -87,6 +88,8 @@ public class ToolDispatcher {
     private final CustomerPreferenceUseCase preferences;
     private final ObjectMapper json;
     private final AgentMetrics metrics;
+    /** Số chỗ còn theo khu — {@code null} ở test cũ thì chi tiết sự kiện không kèm số vé còn. */
+    private final SeatAvailabilityPort availability;
 
     public ToolDispatcher(
             OrderingClientPort ordering,
@@ -98,6 +101,22 @@ public class ToolDispatcher {
             CustomerPreferenceUseCase preferences,
             ObjectMapper json,
             AgentMetrics metrics) {
+        this(ordering, catalog, knowledge, credentials, profiles, proposals, preferences, json, metrics, null);
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    public ToolDispatcher(
+            OrderingClientPort ordering,
+            CatalogClientPort catalog,
+            VectorStorePort knowledge,
+            CallerCredentialsPort credentials,
+            CustomerProfilePort profiles,
+            BookingProposalUseCase proposals,
+            CustomerPreferenceUseCase preferences,
+            ObjectMapper json,
+            AgentMetrics metrics,
+            SeatAvailabilityPort availability) {
+        this.availability = availability;
         this.ordering = ordering;
         this.catalog = catalog;
         this.knowledge = knowledge;
@@ -702,7 +721,7 @@ public class ToolDispatcher {
         try {
             return catalog.findEventBySlug(slug.trim())
                     .map(detail -> new DispatchResult(
-                            ToolOutcome.ok(call.callId(), write(describe(detail))),
+                            ToolOutcome.ok(call.callId(), write(describe(detail, this::stockFor))),
                             List.of(new EventRef(detail.slug(), detail.title()))))
                     .orElseGet(() -> DispatchResult.of(ToolOutcome.ok(
                             call.callId(),
@@ -830,7 +849,26 @@ public class ToolDispatcher {
      * <p>Kèm {@code sessionId} và {@code zoneCode} vì đó là hai thứ {@code proposeBooking}
      * cần — và là cách duy nhất để chúng vào prompt từ nguồn thật thay vì từ trí tưởng tượng.
      */
-    private static Map<String, Object> describe(EventDetail event) {
+    /**
+     * Số chỗ còn theo khu của một suất CÒN BÁN, đọc từ inventory lúc khách hỏi — để trợ lý trả lời
+     * "còn vé không" bằng số thật thay vì đoán. Suất đã diễn hay đã đóng bán thì không hỏi.
+     */
+    private Map<String, Integer> stockFor(EventDetail.Session session) {
+        java.time.Instant now = java.time.Instant.now();
+        if (availability == null
+                || (session.startsAt() != null && !session.startsAt().isAfter(now))
+                || (session.salesCloseAt() != null && !session.salesCloseAt().isAfter(now))) {
+            return Map.of();
+        }
+        return availability.availableByZone(session.id());
+    }
+
+    static Map<String, Object> describe(EventDetail event) {
+        return describe(event, session -> Map.of());
+    }
+
+    static Map<String, Object> describe(
+            EventDetail event, java.util.function.Function<EventDetail.Session, Map<String, Integer>> stock) {
         Map<String, Object> out = new LinkedHashMap<>();
         out.put("found", true);
         out.put("slug", event.slug());
@@ -863,6 +901,7 @@ public class ToolDispatcher {
                             if (session.salesCloseAt() != null) {
                                 s.put("ticketSalesCloseVietnamTime", VN_TIME.format(session.salesCloseAt()));
                             }
+                            Map<String, Integer> left = stock.apply(session);
                             s.put(
                                     "tiers",
                                     session.tiers().stream()
@@ -871,6 +910,18 @@ public class ToolDispatcher {
                                                 t.put("name", tier.name());
                                                 t.put("priceVnd", tier.priceVnd());
                                                 t.put("zoneCode", tier.zoneCode());
+                                                Integer free = left.get(tier.zoneCode());
+                                                if (free != null) {
+                                                    // Số thật của inventory ngay lúc này. Ghế đang có người
+                                                    // giữ chỗ không tính là còn.
+                                                    t.put("availableNow", free);
+                                                    t.put(
+                                                            "stock",
+                                                            free > 0
+                                                                    ? "còn " + free + " vé"
+                                                                    : "HẾT VÉ KHẢ DỤNG lúc này (đã có người giữ"
+                                                                            + " chỗ hoặc đã bán) — không đặt được");
+                                                }
                                                 return t;
                                             })
                                             .toList());

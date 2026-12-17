@@ -16,6 +16,7 @@ import com.nexaticket.aichatbox.domain.port.BookingProposalRepository;
 import com.nexaticket.aichatbox.domain.port.CatalogClientPort;
 import com.nexaticket.aichatbox.domain.port.ChatHistoryPort;
 import com.nexaticket.aichatbox.domain.port.RemoteCallException;
+import com.nexaticket.aichatbox.domain.port.SeatAvailabilityPort;
 import com.nexaticket.platform.web.error.ApiException;
 import java.time.Clock;
 import java.time.Duration;
@@ -80,6 +81,11 @@ public class BookingProposalUseCase {
     private final ChatHistoryPort history;
     /** Lựa chọn đang dở của phiên (V0111) — {@code null} ở các test chỉ lập/xác nhận đề xuất. */
     private final BookingDraftRepository drafts;
+    /**
+     * Số chỗ còn trống theo khu, đọc từ inventory trước khi lập đề xuất — {@code null} ở các test
+     * cũ thì bỏ qua bước kiểm này (xác nhận vẫn đi qua giữ chỗ của inventory, vẫn bị chặn đúng).
+     */
+    private final SeatAvailabilityPort availability;
 
     /** Chỉ lập đề xuất (tool của mô hình) — không xác nhận được; test của dispatcher dùng bản này. */
     public BookingProposalUseCase(CatalogClientPort catalog, BookingProposalRepository proposals, Clock clock) {
@@ -95,7 +101,6 @@ public class BookingProposalUseCase {
         this(catalog, proposals, clock, booking, history, null);
     }
 
-    @Autowired
     public BookingProposalUseCase(
             CatalogClientPort catalog,
             BookingProposalRepository proposals,
@@ -103,6 +108,19 @@ public class BookingProposalUseCase {
             TicketBookingUseCase booking,
             ChatHistoryPort history,
             BookingDraftRepository drafts) {
+        this(catalog, proposals, clock, booking, history, drafts, null);
+    }
+
+    @Autowired
+    public BookingProposalUseCase(
+            CatalogClientPort catalog,
+            BookingProposalRepository proposals,
+            Clock clock,
+            TicketBookingUseCase booking,
+            ChatHistoryPort history,
+            BookingDraftRepository drafts,
+            SeatAvailabilityPort availability) {
+        this.availability = availability;
         this.catalog = catalog;
         this.proposals = proposals;
         this.clock = clock;
@@ -170,6 +188,18 @@ public class BookingProposalUseCase {
         if (admission.isEmpty()) {
             return new ProposalOutcome.Rejected(
                     "Sơ đồ sự kiện không có khu " + zone + " — mời khách chọn chỗ trên trang sự kiện.");
+        }
+
+        // Kiểm tồn kho TRƯỚC khi lập đề xuất: khu đã bị người khác giữ hết hoặc bán hết thì nói ngay
+        // với khách và gợi ý hạng còn vé, thay vì đưa ra một thẻ "Đồng ý" mà bấm vào chắc chắn bị
+        // inventory từ chối. Đây chỉ là kiểm sớm để trả lời đúng — chốt chặn thật vẫn là lệnh giữ
+        // chỗ của inventory lúc khách xác nhận (cùng một nghiệp vụ với đặt vé trên web và app).
+        if (availability != null) {
+            Map<String, Integer> left = availability.availableByZone(eventSessionId);
+            Integer free = left.get(zone);
+            if (free != null && free < quantity) {
+                return new ProposalOutcome.Rejected(notEnoughSeats(tier.get(), free, quantity, session.get(), left));
+            }
         }
 
         Instant now = clock.instant();
@@ -446,5 +476,29 @@ public class BookingProposalUseCase {
                     "BookingProposalUseCase dựng ở chế độ chỉ lập đề xuất — không xác nhận được");
         }
         return booking;
+    }
+
+    /** Lý do từ chối đọc được cho mô hình: hạng nào hết, còn bao nhiêu, hạng nào khác còn vé. */
+    static String notEnoughSeats(
+            EventDetail.Tier tier, int free, int quantity, EventDetail.Session session, Map<String, Integer> left) {
+        String name = tier.name() + " (" + tier.zoneCode() + ")";
+        String head = free <= 0
+                ? "HẠNG " + name + " HIỆN KHÔNG CÒN VÉ KHẢ DỤNG — tất cả chỗ đã có người giữ hoặc đã bán. "
+                        + "KHÔNG lập đề xuất, KHÔNG giữ chỗ. Nói rõ với khách là hạng này tạm hết vé. "
+                : "Hạng " + name + " chỉ còn " + free + " vé, không đủ " + quantity + " vé khách cần. ";
+        List<String> others = session.tiers().stream()
+                .filter(t -> !t.zoneCode().equalsIgnoreCase(tier.zoneCode()))
+                .filter(t -> left.getOrDefault(t.zoneCode(), 0) >= quantity)
+                .map(t -> t.name() + " (" + t.zoneCode() + ", " + vnd(t.priceVnd()) + ", còn " + left.get(t.zoneCode())
+                        + " vé)")
+                .toList();
+        return head
+                + (others.isEmpty()
+                        ? "Các hạng khác của suất này cũng không đủ vé."
+                        : "Hạng còn vé để gợi ý cho khách: " + String.join("; ", others) + ".");
+    }
+
+    private static String vnd(long amount) {
+        return String.format(java.util.Locale.ROOT, "%,d", amount).replace(',', '.') + " đ";
     }
 }
