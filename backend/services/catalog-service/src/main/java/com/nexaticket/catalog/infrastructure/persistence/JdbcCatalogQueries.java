@@ -22,6 +22,27 @@ import org.springframework.stereotype.Repository;
 @Repository
 public class JdbcCatalogQueries implements CatalogQueries {
 
+    /**
+     * Ba cột khung bán của thẻ sự kiện ({@link CatalogViews.EventCard}). Khai TRƯỚC mọi câu dùng nó:
+     * hằng số static được khởi tạo theo thứ tự viết.
+     *
+     * <p>Mốc đóng bán hiệu lực là {@code least(sales_close_at, starts_at)} — cùng quy tắc với giao
+     * diện: suất đang diễn không nhận đặt vé mới. Suất không khai giờ kết thúc coi như kéo dài 6
+     * giờ, khớp {@code GateWindow} của ticketing.
+     */
+    private static final String SALE_COLUMNS =
+            """
+                     (SELECT max(least(ss.sales_close_at, ss.starts_at)) FROM event_sessions ss
+                       WHERE ss.event_id = e.id AND ss.sales_open_at <= now()
+                         AND now() < least(ss.sales_close_at, ss.starts_at))          AS sales_open_until,
+                     (SELECT min(ss.sales_open_at) FROM event_sessions ss
+                       WHERE ss.event_id = e.id AND ss.sales_open_at > now()
+                         AND ss.sales_open_at < least(ss.sales_close_at, ss.starts_at)) AS next_sales_open_at,
+                     (SELECT max(coalesce(ss.ends_at, ss.starts_at + interval '6 hours')) FROM event_sessions ss
+                       WHERE ss.event_id = e.id AND ss.starts_at <= now()
+                         AND now() < coalesce(ss.ends_at, ss.starts_at + interval '6 hours')) AS live_until
+            """;
+
     private final JdbcTemplate jdbc;
 
     public JdbcCatalogQueries(JdbcTemplate jdbc) {
@@ -195,17 +216,7 @@ public class JdbcCatalogQueries implements CatalogQueries {
     public List<CatalogViews.EventCard> publishedEvents(EventFilter filter, int limit, int offset) {
         return jdbc.query(
                 CARDS_CTE + "SELECT * FROM cards" + DERIVED_FILTERS + " ORDER BY published_at DESC LIMIT ? OFFSET ?",
-                (rs, i) -> new CatalogViews.EventCard(
-                        rs.getString("slug"),
-                        rs.getString("title"),
-                        rs.getString("summary"),
-                        rs.getString("category"),
-                        rs.getString("poster_url"),
-                        rs.getString("city"),
-                        rs.getString("venue_name"),
-                        instant(rs, "next_session_at"),
-                        nullableLong(rs, "from_price_vnd"),
-                        rs.getInt("session_count")),
+                (rs, i) -> card(rs),
                 concat(filterParams(filter), new Object[] {limit, offset}));
     }
 
@@ -235,23 +246,16 @@ public class JdbcCatalogQueries implements CatalogQueries {
                        (SELECT min(t.price_vnd) FROM ticket_types t
                           JOIN event_sessions s2 ON s2.id = t.event_session_id
                          WHERE s2.event_id = e.id)                               AS from_price_vnd,
-                       (SELECT count(*) FROM event_sessions s3 WHERE s3.event_id = e.id) AS session_count
+                       (SELECT count(*) FROM event_sessions s3 WHERE s3.event_id = e.id) AS session_count,
+                """
+                        + SALE_COLUMNS
+                        + """
                   FROM events e
                   JOIN venues v ON v.id = e.venue_id
                  WHERE e.status = 'PUBLISHED' AND e.id = ANY (?)
                  ORDER BY array_position(?, e.id)
                 """,
-                (rs, i) -> new CatalogViews.EventCard(
-                        rs.getString("slug"),
-                        rs.getString("title"),
-                        rs.getString("summary"),
-                        rs.getString("category"),
-                        rs.getString("poster_url"),
-                        rs.getString("city"),
-                        rs.getString("venue_name"),
-                        instant(rs, "next_session_at"),
-                        nullableLong(rs, "from_price_vnd"),
-                        rs.getInt("session_count")),
+                (rs, i) -> card(rs),
                 ids,
                 ids);
     }
@@ -290,7 +294,10 @@ public class JdbcCatalogQueries implements CatalogQueries {
                      (SELECT min(t.price_vnd) FROM ticket_types t
                         JOIN event_sessions s2 ON s2.id = t.event_session_id
                        WHERE s2.event_id = e.id)                               AS from_price_vnd,
-                     (SELECT count(*) FROM event_sessions s3 WHERE s3.event_id = e.id) AS session_count
+                     (SELECT count(*) FROM event_sessions s3 WHERE s3.event_id = e.id) AS session_count,
+            """
+                    + SALE_COLUMNS
+                    + """
                 FROM events e
                 JOIN venues v ON v.id = e.venue_id
                WHERE e.status = 'PUBLISHED'
@@ -301,8 +308,8 @@ public class JdbcCatalogQueries implements CatalogQueries {
                  AND (CAST(? AS text) IS NULL OR e.category = CAST(? AS text))
             )
             """
-                    .replace("{TITLE_FOLD}", VietnameseFold.sqlFold("e.title"))
-                    .replace("{CITY_KEY}", CityKey.sql("v.city"));
+                            .replace("{TITLE_FOLD}", VietnameseFold.sqlFold("e.title"))
+                            .replace("{CITY_KEY}", CityKey.sql("v.city"));
 
     /**
      * Lọc theo suất kế tiếp và giá thấp nhất.
@@ -555,6 +562,23 @@ public class JdbcCatalogQueries implements CatalogQueries {
     /** Chuỗi rỗng từ query string phải thành null, nếu không bộ lọc "để trống" sẽ lọc mất hết. */
     private static String blankToNull(String value) {
         return value == null || value.isBlank() ? null : value.trim();
+    }
+
+    private static CatalogViews.EventCard card(ResultSet rs) throws SQLException {
+        return new CatalogViews.EventCard(
+                rs.getString("slug"),
+                rs.getString("title"),
+                rs.getString("summary"),
+                rs.getString("category"),
+                rs.getString("poster_url"),
+                rs.getString("city"),
+                rs.getString("venue_name"),
+                instant(rs, "next_session_at"),
+                nullableLong(rs, "from_price_vnd"),
+                rs.getInt("session_count"),
+                instant(rs, "sales_open_until"),
+                instant(rs, "next_sales_open_at"),
+                instant(rs, "live_until"));
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {
