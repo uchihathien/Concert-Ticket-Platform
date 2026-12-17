@@ -52,7 +52,7 @@ public class AddSessionHandler {
             throw new ApiException(CatalogErrorCode.INVALID_EVENT_STATE, "Rút sự kiện xuống trước khi thêm suất diễn");
         }
 
-        InputRules.requireSalesWindow(salesOpenAt, salesCloseAt, startsAt);
+        InputRules.requireSalesWindow(salesOpenAt, salesCloseAt);
         EventSession session = EventSession.create(
                 event.id(),
                 startsAt,

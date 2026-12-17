@@ -163,26 +163,6 @@ class SessionAndTicketTypeHandlersTest {
                     .handle(ORG, draft.id(), startsAt, null, NOW.plusSeconds(3600), NOW, null, null, null, null));
             verify(events, never()).addSession(any());
         }
-
-        @Test
-        @DisplayName("cửa bán đóng SAU giờ diễn: lỗi 4xx ngay lúc lưu, không đợi tới publish")
-        void cua_ban_dong_sau_gio_dien() {
-            Event draft = stored(event(venueId, EventStatus.DRAFT));
-
-            assertClientError(() -> handler()
-                    .handle(
-                            ORG,
-                            draft.id(),
-                            startsAt,
-                            null,
-                            NOW,
-                            startsAt.plus(Duration.ofMinutes(30)),
-                            null,
-                            null,
-                            null,
-                            null));
-            verify(events, never()).addSession(any());
-        }
     }
 
     @Nested
@@ -222,40 +202,6 @@ class SessionAndTicketTypeHandlersTest {
             assertThat(saved.getValue().maxSeatedPerHold()).isNull();
             assertThat(saved.getValue().maxStandingPerHold()).isEqualTo(2);
             assertThat(saved.getValue().ticketTypes()).hasSize(1);
-        }
-
-        @Test
-        @DisplayName("dời giờ diễn sớm lên trước mốc đóng bán cũ: bị chặn (so với giá trị sau khi gộp)")
-        void doi_gio_dien_truoc_moc_dong_ban() {
-            UUID s = UUID.randomUUID();
-            EventSession existing = new EventSession(
-                    s,
-                    null,
-                    NOW.plus(Duration.ofDays(5)),
-                    null,
-                    NOW,
-                    NOW.plus(Duration.ofDays(5)),
-                    null,
-                    null,
-                    null,
-                    null,
-                    java.util.List.of(ticket(s, zoneA, 100)));
-            Event draft = stored(event(venueId, EventStatus.DRAFT, existing));
-
-            assertClientError(() -> handler()
-                    .update(
-                            ORG,
-                            draft.id(),
-                            s,
-                            NOW.plus(Duration.ofDays(4)),
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null,
-                            null));
-            verify(events, never()).updateSession(any());
         }
 
         @Test
