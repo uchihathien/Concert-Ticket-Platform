@@ -98,6 +98,52 @@ class ToolDispatcherTest {
         assertThat(payload).contains("\"zoneCode\":\"A\"").contains("\"zoneCode\":\"GA\"");
     }
 
+    /** "Hạng này còn vé không?" — trả lời bằng số thật của inventory, ghế đang bị giữ không tính. */
+    @Test
+    void chi_tiet_su_kien_con_ban_kem_so_ve_con_tu_kho_ve() {
+        Instant later = Instant.now().plus(java.time.Duration.ofDays(2));
+        catalog.put(
+                new com.nexaticket.aichatbox.domain.model.EventDetail(
+                        "dem-nhac-trinh",
+                        "Đêm nhạc Trịnh",
+                        null,
+                        null,
+                        "nhac-song",
+                        "Hà Nội",
+                        "Nhà hát Lớn",
+                        "1 Tràng Tiền",
+                        java.util.List.of(new com.nexaticket.aichatbox.domain.model.EventDetail.Session(
+                                eventSessionId,
+                                later,
+                                later.plus(java.time.Duration.ofHours(2)),
+                                later,
+                                java.util.List.of(
+                                        new com.nexaticket.aichatbox.domain.model.EventDetail.Tier(
+                                                "VIP", 1_800_000L, "A", "Khán đài A"),
+                                        new com.nexaticket.aichatbox.domain.model.EventDetail.Tier(
+                                                "Phổ thông", 450_000L, "GA", "Khu đứng"))))),
+                ZoneAdmission.SEATED);
+        ToolDispatcher withStock = new ToolDispatcher(
+                ordering,
+                catalog,
+                new FakeCommerce.Knowledge(),
+                credentials,
+                profiles,
+                new BookingProposalUseCase(catalog, proposals, java.time.Clock.systemUTC()),
+                new CustomerPreferenceUseCase(new InMemoryCustomerPreferences(), java.time.Clock.systemUTC()),
+                new ObjectMapper(),
+                new AgentMetrics(new SimpleMeterRegistry()),
+                session -> Map.of("A", 0, "GA", 37));
+
+        String payload = withStock
+                .dispatch(TURN, call(SupportAgentTools.GET_EVENT_DETAILS, Map.of("slug", "dem-nhac-trinh")))
+                .outcome()
+                .payload();
+
+        assertThat(payload).contains("\"availableNow\":0").contains("HẾT VÉ KHẢ DỤNG");
+        assertThat(payload).contains("\"availableNow\":37").contains("còn 37 vé");
+    }
+
     @Test
     void de_xuat_thanh_cong_tra_tom_tat_va_dan_dung_noi_da_dat() {
         catalog.put(FakeCommerce.sampleEvent(eventSessionId), ZoneAdmission.SEATED);

@@ -14,6 +14,7 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -109,6 +110,34 @@ class BookingProposalUseCaseTest {
         assertThat(reason(propose("dem-nhac-trinh", eventSessionId, "A", 1))).contains("Sơ đồ sự kiện không có khu A");
 
         assertThat(proposals.countByStatus().values()).containsOnly(0L);
+    }
+
+    /**
+     * Khu đã bị người khác giữ hết (kịch bản chống đặt trùng): trợ lý phải biết ngay từ inventory, không
+     * đưa ra thẻ "Đồng ý" chắc chắn bị từ chối, và gợi ý được hạng còn vé.
+     */
+    @Test
+    void khu_het_cho_trong_thi_tu_choi_va_goi_y_hang_con_ve() {
+        Map<String, Integer> left = new java.util.HashMap<>(Map.of("A", 0, "GA", 120));
+        BookingProposalUseCase checking = new BookingProposalUseCase(
+                catalog, proposals, Clock.fixed(NOW, ZoneOffset.UTC), null, null, null, session -> left);
+
+        String reason = reason(checking.propose(userId, chatSessionId, "dem-nhac-trinh", eventSessionId, "A", 1));
+        assertThat(reason).contains("KHÔNG CÒN VÉ KHẢ DỤNG").contains("KHÔNG lập đề xuất");
+        assertThat(reason).contains("GA").contains("450.000 đ").contains("còn 120 vé");
+        assertThat(proposals.countByStatus().values()).containsOnly(0L);
+
+        // Còn ít hơn số khách cần: nói rõ còn bao nhiêu.
+        left.put("A", 1);
+        assertThat(reason(checking.propose(userId, chatSessionId, "dem-nhac-trinh", eventSessionId, "A", 2)))
+                .contains("chỉ còn 1 vé");
+
+        // Đủ chỗ thì lập đề xuất như thường; inventory không trả lời (map rỗng) cũng không chặn.
+        assertThat(checking.propose(userId, chatSessionId, "dem-nhac-trinh", eventSessionId, "A", 1))
+                .isInstanceOf(ProposalOutcome.Proposed.class);
+        left.clear();
+        assertThat(checking.propose(userId, chatSessionId, "dem-nhac-trinh", eventSessionId, "GA", 1))
+                .isInstanceOf(ProposalOutcome.Proposed.class);
     }
 
     /** Đua hai lượt song song: cái sau gặp index bộ phận → lý do cho mô hình, không phải ngoại lệ. */
