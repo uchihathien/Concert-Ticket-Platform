@@ -53,6 +53,23 @@ class JdbcBookingDraftRepositoryIT extends AiChatboxTestBase {
     }
 
     @Test
+    void so_thich_cua_khach_duoc_luu_va_doc_lai_con_ban_nhap_cu_khong_co_thi_rong() {
+        UUID session = UUID.randomUUID();
+        UUID user = UUID.randomUUID();
+        BookingDraft.Prefs prefs = new BookingDraft.Prefs(
+                "VIP", java.time.LocalDate.of(2027, 1, 9), java.time.LocalTime.of(19, 30), 1_000_000L, "CHEAPEST");
+        repository.save(draft(session, user).withPrefs(prefs, T1));
+
+        BookingDraft read = repository.find(session, user).orElseThrow();
+
+        assertThat(read.prefs()).isEqualTo(prefs);
+
+        // Ghi lại không kèm sở thích → cột về rỗng, đọc ra Prefs.NONE (không ném).
+        repository.save(draft(session, user));
+        assertThat(repository.find(session, user).orElseThrow().prefs()).isEqualTo(BookingDraft.Prefs.NONE);
+    }
+
+    @Test
     void phien_cua_nguoi_khac_khong_doc_khong_ghi_de_khong_xoa_duoc() {
         UUID session = UUID.randomUUID();
         UUID owner = UUID.randomUUID();

@@ -41,6 +41,9 @@ public class FakeAiProviders {
     public static class FakeLlm implements LlmProviderPort {
 
         public final AtomicInteger calls = new AtomicInteger();
+        /** Yêu cầu cuối cùng agent gửi — để test đọc xem mô hình được cho thấy những gì. */
+        public volatile LlmRequest lastRequest;
+
         private final Deque<LlmTurn> scripted = new ArrayDeque<>();
         private LlmTurn fallback = new LlmTurn.Answer("Mình đã tra xong và trả lời bạn đây.");
 
@@ -80,6 +83,7 @@ public class FakeAiProviders {
         @Override
         public LlmTurn complete(LlmRequest request) {
             calls.incrementAndGet();
+            lastRequest = request;
             LlmTurn next = scripted.poll();
             return next != null ? next : fallback;
         }

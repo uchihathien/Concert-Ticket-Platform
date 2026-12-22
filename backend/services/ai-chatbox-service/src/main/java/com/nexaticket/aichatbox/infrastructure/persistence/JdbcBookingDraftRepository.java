@@ -3,13 +3,18 @@ package com.nexaticket.aichatbox.infrastructure.persistence;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.core.type.TypeReference;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.nexaticket.aichatbox.domain.model.BookingDraft;
 import com.nexaticket.aichatbox.domain.port.BookingDraftRepository;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.jdbc.core.simple.JdbcClient;
@@ -34,7 +39,7 @@ public class JdbcBookingDraftRepository implements BookingDraftRepository {
         return db.sql(
                         """
                         select chat_session_id, user_id, event_slug, event_session_id, zone_code, quantity,
-                               prompt, choices::text as choices, awaiting, updated_at
+                               prompt, choices::text as choices, awaiting, updated_at, prefs::text as prefs
                         from chat_booking_drafts
                         where chat_session_id = :sessionId and user_id = :userId
                         """)
@@ -50,9 +55,9 @@ public class JdbcBookingDraftRepository implements BookingDraftRepository {
                         """
                         insert into chat_booking_drafts
                             (chat_session_id, user_id, event_slug, event_session_id, zone_code, quantity,
-                             prompt, choices, awaiting, updated_at)
+                             prompt, choices, awaiting, updated_at, prefs)
                         values (:sessionId, :userId, :slug, :eventSessionId, :zoneCode, :quantity,
-                                :prompt, cast(:choices as jsonb), :awaiting, :updatedAt)
+                                :prompt, cast(:choices as jsonb), :awaiting, :updatedAt, cast(:prefs as jsonb))
                         on conflict (chat_session_id) do update set
                             event_slug = excluded.event_slug,
                             event_session_id = excluded.event_session_id,
@@ -61,7 +66,8 @@ public class JdbcBookingDraftRepository implements BookingDraftRepository {
                             prompt = excluded.prompt,
                             choices = excluded.choices,
                             awaiting = excluded.awaiting,
-                            updated_at = excluded.updated_at
+                            updated_at = excluded.updated_at,
+                            prefs = excluded.prefs
                         where chat_booking_drafts.user_id = excluded.user_id
                         """)
                 .param("sessionId", d.chatSessionId())
@@ -74,6 +80,7 @@ public class JdbcBookingDraftRepository implements BookingDraftRepository {
                 .param("choices", write(d.choices()))
                 .param("awaiting", d.awaiting().name())
                 .param("updatedAt", Timestamp.from(d.updatedAt()))
+                .param("prefs", writePrefs(d.prefs()))
                 .update();
     }
 
@@ -96,7 +103,54 @@ public class JdbcBookingDraftRepository implements BookingDraftRepository {
                 rs.getString("prompt"),
                 read(rs.getString("choices")),
                 BookingDraft.Step.valueOf(rs.getString("awaiting")),
-                rs.getTimestamp("updated_at").toInstant());
+                rs.getTimestamp("updated_at").toInstant(),
+                readPrefs(rs.getString("prefs")));
+    }
+
+    /**
+     * Sở thích dạng JSON phẳng {@code {tier, date, time, maxPriceVnd}} — viết tay thay vì để Jackson
+     * tuần tự hoá record, để định dạng ngày/giờ không phụ thuộc cấu hình ObjectMapper của từng môi trường.
+     */
+    private String writePrefs(BookingDraft.Prefs prefs) {
+        Map<String, Object> out = new LinkedHashMap<>();
+        if (prefs.tier() != null) {
+            out.put("tier", prefs.tier());
+        }
+        if (prefs.date() != null) {
+            out.put("date", prefs.date().toString());
+        }
+        if (prefs.time() != null) {
+            out.put("time", prefs.time().toString());
+        }
+        if (prefs.maxPriceVnd() != null) {
+            out.put("maxPriceVnd", prefs.maxPriceVnd());
+        }
+        if (prefs.order() != null) {
+            out.put("order", prefs.order());
+        }
+        try {
+            return json.writeValueAsString(out);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("Không tuần tự hoá được sở thích của bản nháp", e);
+        }
+    }
+
+    private BookingDraft.Prefs readPrefs(String text) {
+        if (text == null || text.isBlank()) {
+            return BookingDraft.Prefs.NONE;
+        }
+        try {
+            JsonNode node = json.readTree(text);
+            return new BookingDraft.Prefs(
+                    node.hasNonNull("tier") ? node.get("tier").asText() : null,
+                    node.hasNonNull("date") ? LocalDate.parse(node.get("date").asText()) : null,
+                    node.hasNonNull("time") ? LocalTime.parse(node.get("time").asText()) : null,
+                    node.hasNonNull("maxPriceVnd") ? node.get("maxPriceVnd").asLong() : null,
+                    node.hasNonNull("order") ? node.get("order").asText() : null);
+        } catch (JsonProcessingException | RuntimeException e) {
+            // Hỏng thì coi như khách chưa nói: chỉ mất gợi ý lọc, không mất lựa chọn thật.
+            return BookingDraft.Prefs.NONE;
+        }
     }
 
     private String write(List<BookingDraft.Choice> choices) {
