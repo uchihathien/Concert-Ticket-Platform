@@ -255,9 +255,15 @@ public class CustomerSupportAgentUseCase {
         // đơn hàng). Mô hình 7B hay bỏ qua tool rồi trả lời từ trí nhớ; dữ liệu có sẵn trong tin nhắn thì
         // nó chỉ còn việc diễn đạt lại. Xem TurnPrefetch.
         TurnPrefetch.Prefetched pre = prefetch.run(new TurnContext(sessionId, userId), userQuery);
+        // Khách đang đặt vé dở thì mô hình phải biết — câu hỏi xen ngang ("vé VIP giá bao nhiêu?") mới trả lời
+        // đúng sự kiện đang nói tới, và biết mời khách quay lại đặt vé thay vì tự lập đề xuất mới.
+        String bookingNote = bookingContextNote(sessionId, userId);
+        String prefetchedBlock = bookingNote == null
+                ? pre.block()
+                : (pre.block() == null || pre.block().isBlank() ? bookingNote : pre.block() + "\n" + bookingNote);
         final int turnStart = transcript.size();
         transcript.add(
-                new Exchange.UserSaid(SupportAgentPrompts.userMessageWithContext(userQuery, context, pre.block())));
+                new Exchange.UserSaid(SupportAgentPrompts.userMessageWithContext(userQuery, context, prefetchedBlock)));
 
         // Bước 4 — vòng ReAct.
         Set<String> toolsUsed = new LinkedHashSet<>();
@@ -277,7 +283,7 @@ public class CustomerSupportAgentUseCase {
         for (int i = 0; i < pre.outcomes().size(); i++) {
             prefetchedTools.put(pre.outcomes().get(i).callId(), pre.toolsUsed().get(i));
         }
-        String knowledgeText = SupportAgentPrompts.knowledgeText(context) + "\n" + pre.block();
+        String knowledgeText = SupportAgentPrompts.knowledgeText(context) + "\n" + prefetchedBlock;
         boolean english = TurnPrefetch.looksEnglish(userQuery);
         // Thẻ hành động CUỐI CÙNG của lượt: mô hình gọi proposeBooking hai lần thì đề xuất sau đã thay
         // đề xuất trước (1.2), và thẻ phải là của đề xuất còn sống.
@@ -461,7 +467,41 @@ public class CustomerSupportAgentUseCase {
         // Một lệnh cho cả lượt, không phải hai: hỏng ở giữa để lại một câu hỏi không có câu trả
         // lời, và lượt sau mô hình đọc lại hội thoại ấy như thể khách đã bị bỏ qua.
         history.appendTurn(sessionId, userId, userQuery, ChatRole.ASSISTANT, withLinks);
+        // Trả lời xong câu hỏi xen ngang mà khách còn đang đặt vé dở: gắn lại chip của bước đang chờ để quay lại
+        // bằng một cú bấm. Không ghi đè thẻ mô hình vừa lập (đề xuất mới mới là thứ cần bấm).
+        if (action == null) {
+            action = resumeCard(sessionId, userId);
+        }
         return new AgentReply(sessionId, withLinks, List.copyOf(toolsUsed), action);
+    }
+
+    /** Dòng trạng thái đặt vé cho mô hình; {@code null} khi không có gì đang dở hoặc không tra được. */
+    private String bookingContextNote(UUID sessionId, UUID userId) {
+        if (bookingFlow == null) {
+            return null;
+        }
+        try {
+            return bookingFlow
+                    .contextNote(sessionId, userId)
+                    .map(SupportAgentPrompts::neutralizeMarkup)
+                    .orElse(null);
+        } catch (RuntimeException e) {
+            // Thiếu dòng này chỉ làm mô hình kém ngữ cảnh, không đáng làm hỏng lượt.
+            log.warn("Không dựng được trạng thái đặt vé cho phiên {}: {}", sessionId, e.getMessage());
+            return null;
+        }
+    }
+
+    private ActionCard resumeCard(UUID sessionId, UUID userId) {
+        if (bookingFlow == null) {
+            return null;
+        }
+        try {
+            return bookingFlow.resumeCard(sessionId, userId).orElse(null);
+        } catch (RuntimeException e) {
+            log.warn("Không dựng được chip quay lại đặt vé cho phiên {}: {}", sessionId, e.getMessage());
+            return null;
+        }
     }
 
     /**

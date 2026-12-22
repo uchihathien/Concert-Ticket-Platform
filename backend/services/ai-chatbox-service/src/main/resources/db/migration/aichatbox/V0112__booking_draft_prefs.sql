@@ -1,0 +1,11 @@
+-- Sở thích khách đã nói nhưng chưa quy được về một lựa chọn cụ thể: hạng vé ("VIP"), ngày/giờ diễn
+-- ("ngày 9/1", "19h"), trần giá một vé ("dưới 1 triệu").
+--
+-- Vì sao cần: "mua 2 vé VIP Bản Tâm ngày 9/1" nói ba điều trong một câu. Sự kiện có thể còn nhiều kết quả
+-- (khách phải bấm chọn một chip), và lúc ấy "VIP" và "9/1" chưa gắn được vào suất hay khu nào — nếu
+-- không lưu lại, bước sau hỏi lại đúng những điều khách vừa nói. Đây là gợi ý để lọc, không phải lựa
+-- chọn: mọi giá trị thật (slug, suất, khu) vẫn nằm ở các cột có sẵn và được kiểm với catalog.
+--
+-- {tier?, date?, time?, maxPriceVnd?} — rỗng ('{}') khi khách chưa nói gì thêm. Không có CHECK: dữ liệu
+-- hỏng thì đọc ra như không có sở thích, khách chỉ phải nói lại.
+ALTER TABLE chat_booking_drafts ADD COLUMN prefs JSONB NOT NULL DEFAULT '{}';
